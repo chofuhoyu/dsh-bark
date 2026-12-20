@@ -153,6 +153,23 @@ if (source.includes('bark-relay-help-wrap')) {
   problems.push('client: the inline relay help tooltip wrapper still exists')
 }
 
+// The copied state must not change the button's box: a wider button shrinks
+// the adjacent link column and reflows the link into extra lines. Keep a
+// fixed 32px square and swap the copy icon for the check icon in place.
+const relayCopyCss = source.match(/\.bark-relay-panel \.bark-relay-copy \{([^}]*)\}/)
+if (relayCopyCss === null
+  || !/\bwidth:32px\b/.test(relayCopyCss[1])
+  || !/\bheight:32px\b/.test(relayCopyCss[1])
+  || !/\bpadding:0\b/.test(relayCopyCss[1])) {
+  problems.push('client: the relay copy button does not keep a fixed 32px box')
+}
+if (!source.includes("copyState === 'copied' ? checkIcon : copyIcon")) {
+  problems.push('client: the relay copy button does not keep icon-only copied feedback')
+}
+if (source.includes('bark-relay-copy-label') || source.includes('bark-relay-copy-pop')) {
+  problems.push('client: the relay copy button copied state can change its rendered box')
+}
+
 if (problems.length > 0) {
   console.error(`client check failed:\n${problems.join('\n')}`)
   process.exitCode = 1

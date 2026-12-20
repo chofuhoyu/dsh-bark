@@ -9,6 +9,7 @@ import { resolveConfig } from '../host/config.js'
 import { ViewBuilder, normalizeBlocks, streamingFromBaseline } from '../host/relay-view.js'
 import { RelayBridge } from '../host/relay.js'
 import { BarkReminderRuntime } from '../host/runtime.js'
+import { createRelayStats, applyStatsProjections, applyStatsChanges, relayStatsView } from '../host/relay-stats.js'
 
 const deferred = () => {
   let resolve
@@ -99,6 +100,33 @@ assert.deepEqual(hydrated.todoList(), [])
 assert.deepEqual(hydrated.queueList().map(item => item.id), ['from-proj'])
 hydrated.applyEvent({ type: 'agent/inbox/spliced', seq: 12, time: 12, data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] } })
 assert.deepEqual(hydrated.queueList(), [])
+
+// Whole-session statistics preserve DSH's projection values and ignore
+// malformed or unrelated projection changes.
+const stats = createRelayStats()
+assert.equal(relayStatsView(stats).session.steps, 0)
+assert.equal(applyStatsProjections(stats, {
+  sessionStats: { turns: 2, steps: 9, llmMs: 5200, toolMs: 3400, ttftMs: 800, ttftSteps: 4, decodeMs: 2000, decodeTokens: 600 },
+  tokenUsage: { uncachedInputTokens: 1200, outputTokens: 600, cacheReadTokens: 8800, cacheWriteTokens: 300 },
+  contextPressure: { pressureTokens: 41000, projectedTokens: 43000, contextWindow: 128000 },
+  contextBreakdown: { systemTokens: 8000, toolsTokens: 4000, messageTokens: 30000 },
+}), true)
+let statsView = relayStatsView(stats)
+assert.equal(statsView.session.turns, 2)
+assert.equal(statsView.session.steps, 9)
+assert.equal(statsView.session.decodeTokens, 600)
+assert.equal(statsView.usage.cacheReadTokens, 8800)
+assert.equal(statsView.pressure.projectedTokens, 43000)
+assert.equal(statsView.breakdown.messageTokens, 30000)
+assert.equal(applyStatsChanges(stats, [{ key: 'title', val: 'ignored' }]), false)
+assert.equal(applyStatsChanges(stats, [{ key: 'sessionStats', val: { ...statsView.session, steps: 10 } }]), true)
+assert.equal(relayStatsView(stats).session.steps, 10)
+assert.equal(applyStatsChanges(stats, [{ key: 'contextPressure', val: { contextWindow: 128000 } }]), true)
+assert.equal(relayStatsView(stats).pressure.contextWindow, 128000)
+assert.equal(relayStatsView(stats).pressure.projectedTokens, null)
+assert.deepEqual(relayStatsView(stats).usage, statsView.usage)
+applyStatsProjections(stats, { tokenUsage: { uncachedInputTokens: -5, outputTokens: 'bad', cacheReadTokens: 10.4, cacheWriteTokens: 0 } })
+assert.deepEqual(relayStatsView(stats).usage, { uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 10, cacheWriteTokens: 0 })
 
 // Pending answer validation mirrors the native DSH skip result `{ selected: [] }`.
 const credentials = new Map()

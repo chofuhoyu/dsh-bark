@@ -8,6 +8,7 @@ import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { ViewBuilder, titleFromProjections, streamingFromBaseline } from './relay-view.js'
+import { createRelayStats, applyStatsProjections, applyStatsChanges, relayStatsView } from './relay-stats.js'
 
 const PROTOCOL = 1
 const RECONNECT_DELAYS = [800, 1500, 3000, 5000, 10_000, 20_000]
@@ -124,6 +125,9 @@ class RelaySession {
     this.streamTimer = undefined
     this.lastSeq = -1
     this.knownAttachments = new Map()
+    this.stats = createRelayStats()
+    this.statsSeq = -1
+    this.projectionIterator = undefined
   }
 
   async start() {
@@ -157,6 +161,7 @@ class RelaySession {
       this.started = true
       this.pushView()
       void this.consume()
+      void this.watchProjections(controller)
     })()
     try { await this.startPromise } catch (error) { this.startPromise = undefined; this.disposed = true; throw error }
   }
@@ -164,6 +169,9 @@ class RelaySession {
   applySnapshot(snapshot) {
     this.builder.applyRecords(snapshot.records)
     this.builder.applyProjections(snapshot.projections)
+    const asOfSeq = Number(snapshot.projections?.asOfSeq)
+    if (Number.isFinite(asOfSeq)) this.statsSeq = asOfSeq
+    applyStatsProjections(this.stats, snapshot.projections?.values)
     const projectedTitle = titleFromProjections(snapshot.projections)
     if (projectedTitle) this.builder.title = projectedTitle
     if (!this.builder.title) this.builder.title = this.bridge.liveTitle(this.sessionId)
@@ -203,6 +211,56 @@ class RelaySession {
         this.abort.abort()
         if (this.bridge.sessions.get(this.sessionId) === this) this.bridge.sessions.delete(this.sessionId)
         this.bridge.notify('session.history_error', { sessionId: this.sessionId, message: '会话实时订阅已结束，请重新打开链接或刷新页面' })
+      }
+    }
+  }
+
+  /**
+   * Follow DSH's wire projections for whole-session counters and token usage.
+   * The opening snapshot is a bounded message window, while these statistics
+   * must come from the whole-log projections rather than from visible messages.
+   */
+  async watchProjections(controller) {
+    if (typeof controller.observeProjections !== 'function') return
+    try {
+      const stream = controller.observeProjections({ sessionId: this.sessionId }, this.abort.signal)
+      const iterator = stream[Symbol.asyncIterator]()
+      this.projectionIterator = iterator
+      const first = await iterator.next()
+      if (first.done || first.value?.type !== 'ready') return
+      // Close the small gap between the follow snapshot and listener readiness
+      // with an exact baseline; buffered frames at or below it are skipped.
+      if (typeof controller.projections === 'function') {
+        try {
+          const baseline = await controller.projections({ sessionId: this.sessionId }, AbortSignal.timeout(5000))
+          if (baseline?.kind === 'sequenced' && baseline.values) {
+            const seq = Number(baseline.asOfSeq)
+            if (Number.isFinite(seq)) this.statsSeq = Math.max(this.statsSeq, seq)
+            if (applyStatsProjections(this.stats, baseline.values) && this.started && !this.disposed) {
+              this.revision += 1
+              this.pushView()
+            }
+          }
+        } catch (error) {
+          if (!this.disposed) this.bridge.ctx.logger.warn(`bark-reminder: could not read relay stats baseline: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      while (!this.disposed) {
+        const next = await iterator.next()
+        if (next.done) break
+        const frame = next.value
+        if (frame?.type !== 'projection') continue
+        const seq = Number(frame.seq)
+        if (Number.isFinite(seq) && seq <= this.statsSeq) continue
+        if (Number.isFinite(seq)) this.statsSeq = seq
+        if (applyStatsChanges(this.stats, frame.changes) && this.started && !this.disposed) {
+          this.revision += 1
+          this.pushView()
+        }
+      }
+    } catch (error) {
+      if (!this.disposed && !this.abort.signal.aborted) {
+        this.bridge.ctx.logger.warn(`bark-reminder: relay stats stream failed: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
   }
@@ -255,6 +313,7 @@ class RelaySession {
       messages: this.builder.messageList(),
       queue: this.builder.queueList(),
       todos: this.builder.todoList(),
+      stats: relayStatsView(this.stats),
       pending: this.bridge.pendingFor(this.sessionId),
       hasMore: this.hasMore,
       oldestSeq: this.oldestSeq,
@@ -303,6 +362,7 @@ class RelaySession {
     if (this.streamTimer) clearTimeout(this.streamTimer)
     this.abort.abort()
     try { this.iterator?.return?.().catch(() => {}) } catch {}
+    try { this.projectionIterator?.return?.().catch(() => {}) } catch {}
   }
 }
 

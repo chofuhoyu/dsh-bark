@@ -23,6 +23,7 @@ const reactStub = {
   createElement() {},
   useCallback: value => value,
   useEffect() {},
+  useId: () => 'bark-stub-id',
   useLayoutEffect() {},
   useRef: () => ({ current: null }),
   useState: value => [value, () => {}],

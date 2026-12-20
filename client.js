@@ -246,7 +246,7 @@ window.__ModuleLoader__.load({
       'relay.lastSync': 'Connection status updates automatically.',
       'relay.lastConnected': 'Last connected',
       'relay.linkForSession': 'Anyone with this link can view this session and interact with it while this DSH is online.',
-      'relay.panelMore': 'More',
+      'relay.panelMore': 'Details',
       'relay.panelRefresh': 'Refresh relay status',
       'relay.panelRefreshing': 'Refreshing relay status…',
       'relay.loading': 'Loading relay status…',
@@ -467,7 +467,7 @@ window.__ModuleLoader__.load({
       'relay.lastSync': '连接状态会自动更新。',
       'relay.lastConnected': '最近连接',
       'relay.linkForSession': '拿到链接的人都可以查看此会话并与 AI 交互，前提是当前 DSH 在线。',
-      'relay.panelMore': '更多',
+      'relay.panelMore': '详细信息',
       'relay.panelRefresh': '刷新中继状态',
       'relay.panelRefreshing': '正在刷新中继状态…',
       'relay.loading': '正在读取中继状态…',
@@ -629,6 +629,8 @@ window.__ModuleLoader__.load({
 .bark-relay-more-body { display:flex; flex-direction:column; gap:8px; padding-top:4px; }
 .bark-relay-detail-actions { display:flex; align-items:stretch; gap:6px; }
 .bark-relay-panel .bark-relay-detail-actions > * { flex:1 1 0; min-width:0; min-height:34px; height:auto; padding:5px 6px; justify-content:center; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); font-size:12px; line-height:1.35; text-align:center; white-space:normal; }
+.bark-relay-panel .bark-relay-detail-actions > .danger { border-color:var(--dsw-alias-state-error-primary); background:var(--dsw-alias-state-error-primary); color:var(--dsw-alias-label-primary-foreground); }
+.bark-relay-panel .bark-relay-detail-actions > .danger:hover:not(:disabled) { background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 86%, var(--dsw-alias-label-primary)); }
 .bark-btn-link { color:var(--dsw-alias-label-primary); text-decoration:none; }
 @media (max-width: 620px) {
   .bark-tiles { grid-template-columns:1fr; }
@@ -1278,7 +1280,7 @@ window.__ModuleLoader__.load({
                 meta,
                 h('div', { className: 'bark-relay-detail-actions' },
                   link?.url
-                    ? h('button', { type: 'button', className: 'bark-btn small', disabled: busy || state !== 'connected', onClick: reset }, resetArmed ? t('relay.resetConfirm') : t('relay.reset'))
+                    ? h('button', { type: 'button', className: 'bark-btn small danger', disabled: busy || state !== 'connected', onClick: reset }, resetArmed ? t('relay.resetConfirm') : t('relay.reset'))
                     : null,
                   h('a', { className: 'bark-btn small bark-btn-link', href: adminUrl, target: '_blank', rel: 'noopener noreferrer' }, t('relay.admin')))))
             : null))

@@ -170,6 +170,22 @@ if (source.includes('bark-relay-copy-label') || source.includes('bark-relay-copy
   problems.push('client: the relay copy button copied state can change its rendered box')
 }
 
+// The disclosure must name what it reveals, and the link-reset action must
+// read as a red danger button beside the neutral admin link.
+if (dicts.zh['relay.panelMore'] !== '详细信息' || dicts.en['relay.panelMore'] !== 'Details') {
+  problems.push('client: the relay details summary label is out of date')
+}
+const resetAction = source.match(/h\('button', \{ type: 'button', className: '([^']+)', disabled: busy \|\| state !== 'connected', onClick: reset \}/)
+if (resetAction === null || !/(?:^| )danger(?: |$)/.test(resetAction[1])) {
+  problems.push('client: the relay link reset button is not marked as danger')
+}
+const dangerActionCss = source.match(/\.bark-relay-panel \.bark-relay-detail-actions > \.danger \{([^}]*)\}/)
+if (dangerActionCss === null
+  || !dangerActionCss[1].includes('background:var(--dsw-alias-state-error-primary)')
+  || !dangerActionCss[1].includes('color:var(--dsw-alias-label-primary-foreground)')) {
+  problems.push('client: the relay link reset button is not styled as a red button')
+}
+
 if (problems.length > 0) {
   console.error(`client check failed:\n${problems.join('\n')}`)
   process.exitCode = 1

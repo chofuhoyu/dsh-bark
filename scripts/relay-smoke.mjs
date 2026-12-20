@@ -137,9 +137,32 @@ assert.deepEqual(relayStatsView(stats).usage, { uncachedInputTokens: 0, outputTo
 // Pending answer validation mirrors the native DSH skip result `{ selected: [] }`.
 const credentials = new Map()
 const controllerCalls = []
+const catalogSummaries = [
+  { sessionId: 'catalog-active', updatedAt: 500, running: true, blank: false, agentAvailable: true, projections: { kind: 'cached', asOfSeq: 1, values: { title: '活跃会话' } } },
+  { sessionId: 'catalog-blank', updatedAt: 400, running: false, blank: true, agentAvailable: false, projections: { kind: 'cached', asOfSeq: 2, values: { title: null } } },
+  { sessionId: 'catalog-archived', updatedAt: 300, running: false, blank: false, projections: { kind: 'cached', asOfSeq: 3, values: { title: '已归档' } } },
+  { sessionId: 'catalog-subagent', updatedAt: 250, origin: 'subagent', running: false, blank: false },
+  { sessionId: 'catalog-side', updatedAt: 240, origin: 'side', running: false, blank: false },
+  { sessionId: 'catalog-other', updatedAt: 100, running: false, blank: false, projections: { kind: 'cached', asOfSeq: 4, values: { title: '其他会话' } } },
+]
+const catalogWorkspaces = [
+  { id: 'ws-main', title: '主工作区', path: '/work/main', sessionIds: ['catalog-blank', 'catalog-active', 'catalog-archived', 'catalog-subagent', 'catalog-side'] },
+  { id: 'ws-empty', title: '空工作区', path: '/work/empty', sessionIds: [] },
+]
 const controllerStub = {
   async prompt(request) { controllerCalls.push({ kind: 'prompt', request }) ; return { accepted: true } },
   async updateQueue(request) { controllerCalls.push({ kind: 'updateQueue', request }); return { accepted: true } },
+  async list() { controllerCalls.push({ kind: 'list' }); return { items: catalogSummaries } },
+  async create(request) {
+    controllerCalls.push({ kind: 'create', request })
+    assert.equal(request.workspaceId, 'ws-empty')
+    return { sessionId: 'catalog-created', agentPreset: 'default' }
+  },
+}
+const workspaceRegistryStub = {
+  list: () => catalogWorkspaces,
+  get: id => catalogWorkspaces.find(item => item.id === id),
+  archivedSessionIds: ['catalog-archived'],
 }
 const ctx = {
   logger: { info() {}, warn() {} },
@@ -152,6 +175,7 @@ const ctx = {
       }
     }
     if (name === 'sessionController') return controllerStub
+    if (name === 'workspaceRegistry') return workspaceRegistryStub
     return undefined
   },
   fiber: undefined,
@@ -160,6 +184,24 @@ const { config } = resolveConfig({}, { strict: true })
 const runtime = new BarkRuntime(ctx, config)
 runtime.relay = new RelayBridge(ctx, runtime)
 const relay = runtime.relay
+
+// The relay can read the workspace/session catalog and create a blank session through DSH.
+const catalog = await relay.handleServerRequest('catalog.list', {})
+assert.deepEqual(catalog.workspaces.map(item => item.id), ['ws-main', 'ws-empty'])
+assert.deepEqual(catalog.workspaces[0].sessions.map(item => item.sessionId), ['catalog-active', 'catalog-blank'])
+assert.equal(catalog.workspaces[0].sessions[0].title, '活跃会话')
+assert.equal(catalog.workspaces[0].sessions[0].running, true)
+assert.equal(catalog.workspaces[0].sessions[1].blank, true)
+assert.deepEqual(catalog.otherSessions.map(item => item.sessionId), ['catalog-other'])
+assert.equal(catalog.otherSessions[0].title, '其他会话')
+assert.ok(!JSON.stringify(catalog).includes('catalog-archived'))
+assert.ok(!JSON.stringify(catalog).includes('catalog-subagent'))
+const createdCatalogSession = await relay.handleServerRequest('session.create', { workspaceId: 'ws-empty' })
+assert.deepEqual(createdCatalogSession, { sessionId: 'catalog-created', title: '', agentPreset: 'default' })
+const createCall = controllerCalls.findLast(call => call.kind === 'create')
+assert.deepEqual(createCall.request, { workspaceId: 'ws-empty' })
+await assert.rejects(() => relay.handleServerRequest('session.create', { workspaceId: 'ws-missing' }), /工作区不存在/)
+await assert.rejects(() => relay.handleServerRequest('session.create', {}), /缺少工作区 ID/)
 
 const approval = relay.beginApproval('s1', { toolName: 'bash', callId: 'call-1', reason: 'run command' })
 assert.match(approval.id, /^approval:[0-9a-f-]{36}$/)

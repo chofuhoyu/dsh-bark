@@ -1111,11 +1111,22 @@ window.__ModuleLoader__.load({
         const anchor = helpButtonRef.current
         const tip = helpTipRef.current
         if (anchor === null || tip === null) return undefined
-        const next = placeBarkTooltip(anchor.getBoundingClientRect(), tip.offsetWidth, tip.offsetHeight)
-        tip.style.left = `${next.left}px`
-        tip.style.top = `${next.top}px`
-        tip.style.visibility = 'visible'
-        return undefined
+        const place = () => {
+          const next = placeBarkTooltip(anchor.getBoundingClientRect(), tip.offsetWidth, tip.offsetHeight)
+          tip.style.left = `${next.left}px`
+          tip.style.top = `${next.top}px`
+          tip.style.visibility = 'visible'
+        }
+        place()
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null
+        observer?.observe(tip)
+        window.addEventListener('resize', place)
+        window.addEventListener('scroll', place, true)
+        return () => {
+          observer?.disconnect()
+          window.removeEventListener('resize', place)
+          window.removeEventListener('scroll', place, true)
+        }
       }, [helpOpen])
 
       const refreshNow = async () => {

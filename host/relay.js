@@ -493,6 +493,8 @@ export class RelayBridge {
     this.closeSocket('unpaired')
     this.clearIdentityCache()
     Object.assign(this.runtime.config, { relayEnabled: false, relaySlot: '', relayLabel: '' })
+    this.configuredInstanceId = ''
+    this.configuredLabel = ''
     this.state = 'unpaired'
     this.clearIdentityCache()
     this.runtime.persistConfig?.()

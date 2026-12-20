@@ -142,6 +142,18 @@ class RelaySession {
       if (first.done) throw Object.assign(new Error('会话不存在或无法读取'), { code: 'not_found' })
       const snapshot = first.value
       this.applySnapshot(snapshot)
+      // A follow opening is a bounded tail window and may start after the
+      // current turn's `turn/start`. Ask the passive state endpoint for the
+      // authoritative running flag, otherwise the composer hides steering
+      // controls until the next turn even though the agent is still working.
+      if (typeof controller.state === 'function') {
+        try {
+          const current = await controller.state({ sessionId: this.sessionId }, AbortSignal.timeout(5000))
+          if (typeof current?.running === 'boolean') this.builder.running = current.running
+        } catch (error) {
+          this.bridge.ctx.logger.warn(`bark-reminder: could not read relay session state: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
       this.started = true
       this.pushView()
       void this.consume()

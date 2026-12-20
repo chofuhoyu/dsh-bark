@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useCallback, useEffect, useLayoutEffect, useRef, useState } = React
+    const { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } = React
 
     /** Locale namespace owned by this plugin. */
     const NS = 'bark'
@@ -587,12 +587,11 @@ window.__ModuleLoader__.load({
 .bark-relay-linkbox { display:flex; align-items:center; gap:6px; padding:6px 8px 6px 10px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-1); }
 .bark-relay-link { flex:1; min-width:0; font-size:12px; line-height:18px; word-break:break-all; color:var(--dsw-alias-label-primary); text-decoration:none; }
 .bark-relay-link:hover { text-decoration:underline; }
-.bark-relay-link-head { display:flex; position:relative; align-items:center; gap:6px; min-height:20px; }
+.bark-relay-link-head { display:flex; align-items:center; gap:6px; min-height:20px; }
 .bark-relay-link-title { font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); }
-.bark-relay-help-wrap { position:relative; display:inline-flex; }
 .bark-relay-help { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; padding:0; border:0.5px solid var(--dsw-alias-border-l3); border-radius:50%; background:transparent; color:var(--dsw-alias-label-tertiary); font-family:inherit; font-size:11px; line-height:1; cursor:help; user-select:none; }
 .bark-relay-help:hover, .bark-relay-help:focus-visible { color:var(--dsw-alias-label-primary); border-color:var(--dsw-alias-border-l4); outline:none; }
-.bark-relay-tip { position:absolute; top:calc(100% + 6px); left:-4px; z-index:30; width:max-content; max-width:240px; padding:7px 9px; border:0.5px solid var(--dsw-alias-border-l3); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-secondary); font-size:11.5px; line-height:17px; box-shadow:var(--dsw-shadow-lv2); pointer-events:none; }
+.bark-relay-tip { position:fixed; z-index:1100; left:0; top:0; width:max-content; max-width:240px; padding:7px 9px; border:0.5px solid var(--dsw-alias-border-l3); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-secondary); font-size:11.5px; line-height:17px; box-shadow:var(--dsw-shadow-lv2); pointer-events:none; }
 .bark-relay-panel .bark-relay-copy { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; gap:4px; width:auto; min-width:32px; height:32px; padding:0 7px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); color:var(--dsw-alias-label-secondary); }
 .bark-relay-copy svg { display:block; }
 .bark-relay-panel .bark-relay-copy:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
@@ -890,6 +889,40 @@ window.__ModuleLoader__.load({
       return { label: t('relay.unpaired'), cls: '' }
     }
 
+    /**
+     * Compute a fixed position for the relay help bubble around its anchor. It
+     * prefers the space below, flips above when that is full, then tries the
+     * sides, and stays inside the viewport margin.
+     * @param anchor - anchor viewport rectangle.
+     * @param width - bubble width.
+     * @param height - bubble height.
+     * @returns fixed left and top offsets for the bubble.
+     */
+    function placeBarkTooltip(anchor, width, height) {
+      const margin = 12
+      const gap = 8
+      const viewportWidth = window.innerWidth
+      const viewportHeight = window.innerHeight
+      width = Math.min(width, Math.max(0, viewportWidth - margin * 2))
+      height = Math.min(height, Math.max(0, viewportHeight - margin * 2))
+      const clampX = (x) => Math.max(margin, Math.min(x, viewportWidth - margin - width))
+      const clampY = (y) => Math.max(margin, Math.min(y, viewportHeight - margin - height))
+      const centerX = anchor.left + (anchor.right - anchor.left - width) / 2
+      const centerY = anchor.top + (anchor.bottom - anchor.top - height) / 2
+      const candidates = [
+        { left: clampX(centerX), top: anchor.bottom + gap },
+        { left: clampX(centerX), top: anchor.top - gap - height },
+        { left: anchor.right + 10, top: clampY(centerY) },
+        { left: anchor.left - 10 - width, top: clampY(centerY) },
+      ]
+      for (const candidate of candidates) {
+        if (candidate.left >= margin && candidate.top >= margin
+          && candidate.left + width <= viewportWidth - margin
+          && candidate.top + height <= viewportHeight - margin) return candidate
+      }
+      return { left: clampX(candidates[0].left), top: clampY(candidates[0].top) }
+    }
+
     /** Relay pairing and connection card on the plugin settings page. */
     function RelaySettingsCard({ t }) {
       const [status, setStatus] = useState(undefined)
@@ -1023,7 +1056,8 @@ window.__ModuleLoader__.load({
     }
 
     /** Native DSH session-panel section showing connection state and the link for this session. */
-    function RelaySessionPanel({ sessionId, t }) {
+    function RelaySessionPanel({ sessionId, t, useDocumentPortal }) {
+      const Portal = useDocumentPortal()
       const [status, setStatus] = useState(undefined)
       const [link, setLink] = useState(undefined)
       const [error, setError] = useState('')
@@ -1034,6 +1068,10 @@ window.__ModuleLoader__.load({
       const [helpPinned, setHelpPinned] = useState(false)
       const [helpHover, setHelpHover] = useState(false)
       const [resetArmed, setResetArmed] = useState(false)
+      const helpTipId = useId()
+      const helpButtonRef = useRef(null)
+      const helpTipRef = useRef(null)
+      const helpOpen = helpPinned || helpHover
       const mounted = useRef(true)
 
       const load = useCallback(async () => {
@@ -1067,6 +1105,18 @@ window.__ModuleLoader__.load({
         const timer = setTimeout(() => setResetArmed(false), 4500)
         return () => clearTimeout(timer)
       }, [resetArmed])
+
+      useLayoutEffect(() => {
+        if (!helpOpen) return undefined
+        const anchor = helpButtonRef.current
+        const tip = helpTipRef.current
+        if (anchor === null || tip === null) return undefined
+        const next = placeBarkTooltip(anchor.getBoundingClientRect(), tip.offsetWidth, tip.offsetHeight)
+        tip.style.left = `${next.left}px`
+        tip.style.top = `${next.top}px`
+        tip.style.visibility = 'visible'
+        return undefined
+      }, [helpOpen])
 
       const refreshNow = async () => {
         if (refreshing) return
@@ -1115,7 +1165,6 @@ window.__ModuleLoader__.load({
 
       const state = status?.state ?? 'unpaired'
       const info = relayStatusInfo(status, t)
-      const helpOpen = helpPinned || helpHover
       const configured = typeof status?.instanceId === 'string' && status.instanceId !== ''
       const adminUrl = `${String(status?.relayUrl || 'https://bark.ryohai.fun').replace(/\/+$/, '')}/`
       const refreshIcon = h('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
@@ -1170,15 +1219,21 @@ window.__ModuleLoader__.load({
             ? h(React.Fragment, null,
               h('div', { className: 'bark-relay-link-head' },
                 h('span', { className: 'bark-relay-link-title' }, t('relay.panelLink')),
-                h('span', { className: 'bark-relay-help-wrap', onMouseEnter: () => setHelpHover(true), onMouseLeave: () => setHelpHover(false) },
-                  h('button', {
-                    type: 'button', className: 'bark-relay-help', 'aria-label': t('relay.linkForSession'),
-                    'aria-expanded': helpOpen, onClick: () => setHelpPinned((open) => !open),
-                    onFocus: () => setHelpHover(true),
-                    onBlur: () => { setHelpHover(false); setHelpPinned(false) },
-                    onKeyDown: (event) => { if (event.key === 'Escape') { setHelpPinned(false); setHelpHover(false) } },
-                  }, '?'),
-                  helpOpen ? h('span', { className: 'bark-relay-tip', role: 'tooltip' }, t('relay.linkForSession')) : null)),
+                h('button', {
+                  ref: helpButtonRef, type: 'button', className: 'bark-relay-help', 'aria-label': t('relay.linkForSession'),
+                  'aria-describedby': helpOpen ? helpTipId : undefined,
+                  onMouseEnter: () => setHelpHover(true), onMouseLeave: () => setHelpHover(false),
+                  onFocus: () => setHelpHover(true),
+                  onBlur: () => { setHelpHover(false); setHelpPinned(false) },
+                  onClick: () => setHelpPinned((open) => !open),
+                  onKeyDown: (event) => { if (event.key === 'Escape') { setHelpPinned(false); setHelpHover(false) } },
+                }, '?'),
+                helpOpen
+                  ? h(Portal, null, h('span', {
+                    ref: helpTipRef, id: helpTipId, className: 'bark-relay-tip', role: 'tooltip',
+                    style: { visibility: 'hidden' },
+                  }, t('relay.linkForSession')))
+                  : null),
               h('div', { className: 'bark-relay-linkbox' },
                 h('a', { className: 'bark-relay-link', href: link.url, target: '_blank', rel: 'noopener noreferrer', title: link.url }, link.url),
                 h('button', {

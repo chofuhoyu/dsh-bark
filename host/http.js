@@ -1,5 +1,5 @@
 /**
- * Authenticated page routes for the Bark reminder settings page.
+ * Authenticated page routes for the Bark notification settings page.
  *
  * Everything runs below `/api`, so Connection admits only the owner peer; the
  * page itself is served from the same origin and needs no token handling. A
@@ -12,7 +12,7 @@ import { DEFAULT_CONFIG, DEVICE_KEY_REF, MAX_TEMPLATE_LENGTH, publicConfig, reso
 import { TEMPLATE_VARIABLES } from './messages.js'
 
 /** Shared route prefix; the page resolves the same relative path. */
-export const ROUTE_PREFIX = '/api/bark-reminder'
+export const ROUTE_PREFIX = '/api/bark'
 
 /** Largest accepted JSON request body. */
 const MAX_BODY_BYTES = 64 * 1024
@@ -85,12 +85,12 @@ function schedulePersist(ctx, config) {
   const entry = ctx.fiber?.entry
   const editor = ctx.get('configEditor')
   if (entry === undefined || editor === undefined) {
-    ctx.logger.warn('bark-reminder: no config editor in this profile; settings apply until restart only')
+    ctx.logger.warn('bark: no config editor in this profile; settings apply until restart only')
     return
   }
   const timer = setTimeout(() => {
     editor.edit(entry, current => ({ ...current, ...config })).catch((error) => {
-      ctx.logger.warn(`bark-reminder: could not save settings: ${error instanceof Error ? error.message : String(error)}`)
+      ctx.logger.warn(`bark: could not save settings: ${error instanceof Error ? error.message : String(error)}`)
     })
   }, PERSIST_DELAY_MS)
   timer.unref?.()
@@ -99,7 +99,7 @@ function schedulePersist(ctx, config) {
 /**
  * Build the route table for one runtime.
  * @param {import('@deepseek-ai/cordis').Context} ctx - plugin context.
- * @param {import('./runtime.js').BarkReminderRuntime} runtime - active runtime.
+ * @param {import('./runtime.js').BarkRuntime} runtime - active runtime.
  * @returns {Array<object>} Connection fetch routes.
  */
 export function createRoutes(ctx, runtime, relay) {
@@ -206,7 +206,7 @@ export function createRoutes(ctx, runtime, relay) {
       const status = await relay.pair(body.value?.code, body.value?.relayUrl ?? runtime.config.relayUrl)
       return json({ ok: true, status })
     } catch (error) {
-      ctx.logger.warn(`bark-reminder: relay pairing failed: ${error instanceof Error ? error.message : String(error)}`)
+      ctx.logger.warn(`bark: relay pairing failed: ${error instanceof Error ? error.message : String(error)}`)
       return relayError(error)
     }
   }

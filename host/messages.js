@@ -50,7 +50,7 @@ const KIND_TEXT = {
     },
     test: {
       label: '测试通知',
-      detail: () => '推送链路正常。当 DSH 需要你时，将以相同方式提醒。',
+      detail: () => '推送链路正常。当 DSH 需要你时，将以相同方式通知。',
     },
   },
   en: {
@@ -132,7 +132,7 @@ export function renderNotification(kind, vars, config) {
   const kindLabel = entry.label
   const detail = truncate(entry.detail(vars), 900)
   // Declared variables resolve to empty text for kinds that do not set them,
-  // so one template can serve every reminder family. Unknown names stay.
+  // so one template can serve every notification family. Unknown names stay.
   const all = {
     tool: '', reason: '', question: '', mode: '', error: '', goal: '', turn: '',
     ...vars,
@@ -157,8 +157,8 @@ export function sampleVars(locale, time, host) {
   if (locale === 'en') {
     return {
       sessionTitle: 'Refactor the login flow',
-      project: 'dsh-bark-reminder',
-      cwd: '/Users/you/Code/dsh-bark-reminder',
+      project: 'dsh-bark',
+      cwd: '/Users/you/Code/dsh-bark',
       tool: 'bash',
       reason: 'Drops stale rows from the production database',
       question: 'Which database should the migration use?',
@@ -173,8 +173,8 @@ export function sampleVars(locale, time, host) {
   }
   return {
     sessionTitle: '重构登录流程',
-    project: 'dsh-bark-reminder',
-    cwd: '/Users/you/Code/dsh-bark-reminder',
+    project: 'dsh-bark',
+    cwd: '/Users/you/Code/dsh-bark',
     tool: 'bash',
     reason: '删除生产库里的旧数据',
     question: '迁移要使用哪个数据库？',
@@ -184,6 +184,6 @@ export function sampleVars(locale, time, host) {
     time,
     host,
     turn: 4,
-    goal: '完成提醒插件',
+    goal: '完成通知插件',
   }
 }

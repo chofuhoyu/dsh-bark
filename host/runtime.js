@@ -1,12 +1,12 @@
 /**
- * Reminder runtime: turns Host events that require the user into Bark pushes.
+ * Notification runtime: turns Host events that require the user into Bark pushes.
  *
  * Approvals and structured questions are observed on their answerer waterfalls
- * (prepended, and always delegated through `next()`), so the reminder never
+ * (prepended, and always delegated through `next()`), so the notification never
  * changes what the user sees or decides. A finished session is derived from
  * `agent/status`: the push is delayed, then re-checked against a goal that will
  * continue on its own, queued input, and an open turn, so a goal round or an
- * already queued message cannot produce a false "finished" reminder.
+ * already queued message cannot produce a false "finished" notification.
  */
 
 import { basename } from 'node:path'
@@ -98,7 +98,7 @@ function isolateAnswerSignal(request) {
     }
     if (!installed) return
     if (!controller.signal.aborted) {
-      controller.abort(new Error('bark-reminder: the request was answered elsewhere'))
+      controller.abort(new Error('bark: the request was answered elsewhere'))
     }
     try {
       request.signal = original
@@ -108,8 +108,8 @@ function isolateAnswerSignal(request) {
   }
 }
 
-/** Reminder runtime owned by one plugin activation. */
-export class BarkReminderRuntime {
+/** Notification runtime owned by one plugin activation. */
+export class BarkRuntime {
   /**
    * @param {import('@deepseek-ai/cordis').Context} ctx - Host plugin context.
    * @param {object} config - resolved configuration.
@@ -132,7 +132,7 @@ export class BarkReminderRuntime {
     this.relay = undefined
   }
 
-  /** Subscribe to the events the reminder is built from. */
+  /** Subscribe to the events the notification is built from. */
   install() {
     this.disposers.push(this.ctx.on('approval/request', this.onApproval, true))
     this.disposers.push(this.ctx.on('user-questions/request', this.onQuestion, true))
@@ -143,7 +143,7 @@ export class BarkReminderRuntime {
       .filter(([, on]) => on)
       .map(([kind]) => kind)
       .join(', ')
-    this.ctx.logger.info(`bark-reminder: active (${this.config.enabled ? 'enabled' : 'disabled'}; triggers: ${enabled || 'none'})`)
+    this.ctx.logger.info(`bark: active (${this.config.enabled ? 'enabled' : 'disabled'}; triggers: ${enabled || 'none'})`)
   }
 
   /** Drop timers, listeners, and per-session memory. */
@@ -158,7 +158,7 @@ export class BarkReminderRuntime {
       try {
         dispose()
       } catch (error) {
-        this.ctx.logger.warn(`bark-reminder: listener disposal failed: ${errorMessage(error)}`)
+        this.ctx.logger.warn(`bark: listener disposal failed: ${errorMessage(error)}`)
       }
     }
     this.disposers = []
@@ -187,13 +187,13 @@ export class BarkReminderRuntime {
     const entry = this.ctx.fiber?.entry
     const editor = this.ctx.get('configEditor')
     if (entry === undefined || editor === undefined) {
-      this.ctx.logger.warn('bark-reminder: no config editor in this profile; relay pairing applies until restart only')
+      this.ctx.logger.warn('bark: no config editor in this profile; relay pairing applies until restart only')
       return
     }
     const config = { ...this.config }
     const timer = setTimeout(() => {
       editor.edit(entry, current => ({ ...current, ...config })).catch((error) => {
-        this.ctx.logger.warn(`bark-reminder: could not save relay settings: ${error instanceof Error ? error.message : String(error)}`)
+        this.ctx.logger.warn(`bark: could not save relay settings: ${error instanceof Error ? error.message : String(error)}`)
       })
     }, 40)
     timer.unref?.()
@@ -230,7 +230,7 @@ export class BarkReminderRuntime {
           }
         }
       } catch (error) {
-        this.ctx.logger.warn(`bark-reminder: could not describe ${DEVICE_KEY_REF}: ${errorMessage(error)}`)
+        this.ctx.logger.warn(`bark: could not describe ${DEVICE_KEY_REF}: ${errorMessage(error)}`)
       }
     }
     const env = process.env[DEVICE_KEY_REF]
@@ -267,9 +267,9 @@ export class BarkReminderRuntime {
         return clearedFallback ? { store: 'credentials', clearedFallback: true } : { store: 'credentials' }
       } catch (error) {
         // A profile whose credential provider refuses writes still needs a
-        // working reminder; the page reports the downgrade instead of hiding it.
+        // working notification; the page reports the downgrade instead of hiding it.
         const reason = errorMessage(error)
-        this.ctx.logger.warn(`bark-reminder: could not write ${DEVICE_KEY_REF} to the credential store: ${reason}`)
+        this.ctx.logger.warn(`bark: could not write ${DEVICE_KEY_REF} to the credential store: ${reason}`)
         this.config = { ...this.config, deviceKey: value }
         return { store: 'config', reason }
       }
@@ -291,7 +291,7 @@ export class BarkReminderRuntime {
         await credentials.unset(DEVICE_KEY_REF)
       } catch (error) {
         reason = errorMessage(error)
-        this.ctx.logger.warn(`bark-reminder: could not clear ${DEVICE_KEY_REF} from the credential store: ${reason}`)
+        this.ctx.logger.warn(`bark: could not clear ${DEVICE_KEY_REF} from the credential store: ${reason}`)
         store = 'config'
       }
     } else {
@@ -344,13 +344,13 @@ export class BarkReminderRuntime {
     try {
       this.announceApproval(request, sessionId)
     } catch (error) {
-      this.ctx.logger.warn(`bark-reminder: approval reminder failed: ${errorMessage(error)}`)
+      this.ctx.logger.warn(`bark: approval notification failed: ${errorMessage(error)}`)
     }
     let claim
     try {
       claim = this.relay?.beginApproval(sessionId, request)
     } catch (error) {
-      this.ctx.logger.warn(`bark-reminder: could not expose approval to relay: ${errorMessage(error)}`)
+      this.ctx.logger.warn(`bark: could not expose approval to relay: ${errorMessage(error)}`)
     }
     const finishAnswer = claim === undefined ? undefined : isolateAnswerSignal(request)
     let result
@@ -397,13 +397,13 @@ export class BarkReminderRuntime {
     try {
       this.announceQuestion(request, sessionId)
     } catch (error) {
-      this.ctx.logger.warn(`bark-reminder: question reminder failed: ${errorMessage(error)}`)
+      this.ctx.logger.warn(`bark: question notification failed: ${errorMessage(error)}`)
     }
     let claim
     try {
       claim = this.relay?.beginQuestion(sessionId, request)
     } catch (error) {
-      this.ctx.logger.warn(`bark-reminder: could not expose question to relay: ${errorMessage(error)}`)
+      this.ctx.logger.warn(`bark: could not expose question to relay: ${errorMessage(error)}`)
     }
     const finishAnswer = claim === undefined ? undefined : isolateAnswerSignal(request)
     let result
@@ -452,7 +452,7 @@ export class BarkReminderRuntime {
     if (!this.config.enabled || !this.config.triggers.error) return
     const sessionId = sessionIdOf(agent)
     if (sessionId === undefined || !this.eligible(agent.session)) return
-    // The same failure also reaches `idle`; do not send both reminders.
+    // The same failure also reaches `idle`; do not send both notifications.
     this.lastIdleTurn.set(sessionId, turn)
     this.dispatch('error', {
       ...this.sessionVars(agent.session),
@@ -526,7 +526,7 @@ export class BarkReminderRuntime {
       try {
         this.checkIdle(sessionId)
       } catch (error) {
-        this.ctx.logger.warn(`bark-reminder: finished-session check failed: ${errorMessage(error)}`)
+        this.ctx.logger.warn(`bark: finished-session check failed: ${errorMessage(error)}`)
       }
     }, delay)
     timer.unref?.()
@@ -568,13 +568,13 @@ export class BarkReminderRuntime {
   // -- delivery -----------------------------------------------------------
 
   /**
-   * Render and deliver one reminder unless the settings filter it out.
+   * Render and deliver one notification unless the settings filter it out.
    * @param {string} kind - event family.
    * @param {Record<string, unknown>} vars - placeholder values.
    * @param {string} dedupeKey - identity of this occurrence.
    */
   async dispatch(kind, vars, dedupeKey) {
-    // Nothing in a reminder may surface as an unhandled rejection: the caller
+    // Nothing in a notification may surface as an unhandled rejection: the caller
     // is an event listener or a timer, not a request that can report it.
     try {
       if (this.disposed || !this.config.enabled || !this.config.triggers[kind]) return
@@ -589,7 +589,7 @@ export class BarkReminderRuntime {
         this.counters.skipped += 1
         if (now - this.lastRateWarningAt > RATE_WARN_INTERVAL_MS) {
           this.lastRateWarningAt = now
-          this.ctx.logger.warn(`bark-reminder: more than ${this.config.maxPerMinute} reminders in a minute; dropping the rest`)
+          this.ctx.logger.warn(`bark: more than ${this.config.maxPerMinute} notifications in a minute; dropping the rest`)
         }
         return
       }
@@ -603,7 +603,7 @@ export class BarkReminderRuntime {
       await this.deliver(kind, text, vars, key)
     } catch (error) {
       this.counters.failed += 1
-      this.ctx.logger.warn(`bark-reminder: could not deliver a ${kind} reminder: ${errorMessage(error)}`)
+      this.ctx.logger.warn(`bark: could not deliver a ${kind} notification: ${errorMessage(error)}`)
     }
   }
 
@@ -623,7 +623,7 @@ export class BarkReminderRuntime {
         url = await this.relay?.linkForNotification(vars.sessionId)
       }
     } catch (error) {
-      this.ctx.logger.warn(`bark-reminder: could not obtain relay link: ${errorMessage(error)}`)
+      this.ctx.logger.warn(`bark: could not obtain relay link: ${errorMessage(error)}`)
     }
     if (typeof url !== 'string' || url === '') url = this.renderTapUrl(vars)
     const result = await sendBark({
@@ -644,12 +644,12 @@ export class BarkReminderRuntime {
     if (result.ok) {
       this.counters.sent += 1
       this.record({ at, kind, title: text.title, ok: true, sessionTitle: String(vars.sessionTitle ?? '') })
-      this.ctx.logger.debug?.(`bark-reminder: sent ${kind} reminder`)
+      this.ctx.logger.debug?.(`bark: sent ${kind} notification`)
       return { ok: true }
     }
     this.counters.failed += 1
     this.record({ at, kind, title: text.title, ok: false, error: result.error, sessionTitle: String(vars.sessionTitle ?? '') })
-    this.ctx.logger.warn(`bark-reminder: ${kind} reminder failed: ${result.error}`)
+    this.ctx.logger.warn(`bark: ${kind} notification failed: ${result.error}`)
     return { ok: false, error: result.error }
   }
 
@@ -661,7 +661,7 @@ export class BarkReminderRuntime {
         const hit = await credentials.resolve(DEVICE_KEY_REF)
         if (typeof hit?.value === 'string' && hit.value !== '') return hit.value
       } catch (error) {
-        this.ctx.logger.warn(`bark-reminder: could not resolve ${DEVICE_KEY_REF}: ${errorMessage(error)}`)
+        this.ctx.logger.warn(`bark: could not resolve ${DEVICE_KEY_REF}: ${errorMessage(error)}`)
       }
     }
     const env = process.env[DEVICE_KEY_REF]
@@ -684,9 +684,9 @@ export class BarkReminderRuntime {
   // -- helpers ------------------------------------------------------------
 
   /**
-   * Whether a session belongs in the reminder stream.
+   * Whether a session belongs in the notification stream.
    * @param {object | undefined} session - event session.
-   * @returns {boolean} true when its reminders are enabled.
+   * @returns {boolean} true when its notifications are enabled.
    */
   eligible(session) {
     if (this.config.notifySubagents || session === undefined) return true
@@ -749,7 +749,7 @@ export class BarkReminderRuntime {
     this.idleTimers.delete(sessionId)
   }
 
-  /** Sliding one-minute rate limit for delivered reminders. */
+  /** Sliding one-minute rate limit for delivered notifications. */
   allowRate(now) {
     this.rate = this.rate.filter(stamp => now - stamp < 60_000)
     if (this.rate.length >= this.config.maxPerMinute) return false
@@ -774,7 +774,7 @@ export class BarkReminderRuntime {
 }
 
 /**
- * Classify one approval request into the reminder families.
+ * Classify one approval request into the notification families.
  * @param {object} request - approval request event.
  * @param {'zh' | 'en'} locale - push copy language.
  * @returns {{ kind: 'review' | 'escalation' | 'approval', reason: string, mode?: string }} classification and human reason.

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { resolveConfig } from '../host/config.js'
 import { ViewBuilder, normalizeBlocks, streamingFromBaseline, displayReasoningText } from '../host/relay-view.js'
 import { RelayBridge } from '../host/relay.js'
-import { BarkReminderRuntime } from '../host/runtime.js'
+import { BarkRuntime } from '../host/runtime.js'
 import { createRelayStats, applyStatsProjections, applyStatsChanges, relayStatsView } from '../host/relay-stats.js'
 
 const deferred = () => {
@@ -157,7 +157,7 @@ const ctx = {
   fiber: undefined,
 }
 const { config } = resolveConfig({}, { strict: true })
-const runtime = new BarkReminderRuntime(ctx, config)
+const runtime = new BarkRuntime(ctx, config)
 runtime.relay = new RelayBridge(ctx, runtime)
 const relay = runtime.relay
 
@@ -298,7 +298,7 @@ assert.equal(parsed.config.relaySlot, 'ABC123')
 // label returned by the relay, and follows admin renames on the live socket.
 {
   const pairConfig = resolveConfig({}, { strict: true }).config
-  const pairRuntime = new BarkReminderRuntime(ctx, pairConfig)
+  const pairRuntime = new BarkRuntime(ctx, pairConfig)
   let enrollBody
   const pairRelay = new RelayBridge(ctx, pairRuntime, {
     fetch: async (_url, options) => {

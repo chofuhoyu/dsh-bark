@@ -156,7 +156,7 @@ class RelaySession {
           const current = await controller.state({ sessionId: this.sessionId }, AbortSignal.timeout(5000))
           if (typeof current?.running === 'boolean') this.builder.running = current.running
         } catch (error) {
-          this.bridge.ctx.logger.warn(`bark-reminder: could not read relay session state: ${error instanceof Error ? error.message : String(error)}`)
+          this.bridge.ctx.logger.warn(`bark: could not read relay session state: ${error instanceof Error ? error.message : String(error)}`)
         }
       }
       this.started = true
@@ -205,7 +205,7 @@ class RelaySession {
       }
     } catch (error) {
       if (!this.disposed && !this.abort.signal.aborted) {
-        this.bridge.ctx.logger.warn(`bark-reminder: relay session stream failed: ${error instanceof Error ? error.message : String(error)}`)
+        this.bridge.ctx.logger.warn(`bark: relay session stream failed: ${error instanceof Error ? error.message : String(error)}`)
       }
     } finally {
       if (!this.disposed) {
@@ -244,7 +244,7 @@ class RelaySession {
             }
           }
         } catch (error) {
-          if (!this.disposed) this.bridge.ctx.logger.warn(`bark-reminder: could not read relay stats baseline: ${error instanceof Error ? error.message : String(error)}`)
+          if (!this.disposed) this.bridge.ctx.logger.warn(`bark: could not read relay stats baseline: ${error instanceof Error ? error.message : String(error)}`)
         }
       }
       while (!this.disposed) {
@@ -262,7 +262,7 @@ class RelaySession {
       }
     } catch (error) {
       if (!this.disposed && !this.abort.signal.aborted) {
-        this.bridge.ctx.logger.warn(`bark-reminder: relay stats stream failed: ${error instanceof Error ? error.message : String(error)}`)
+        this.bridge.ctx.logger.warn(`bark: relay stats stream failed: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
   }

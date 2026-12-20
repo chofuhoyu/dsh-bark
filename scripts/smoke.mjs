@@ -2,7 +2,7 @@
  * Dependency-free smoke test for the Host half.
  *
  * Boots the runtime against fake Cordis services, drives the events the
- * reminders are built from, and asserts the Bark request bodies, the
+ * notifications are built from, and asserts the Bark request bodies, the
  * finished-session suppression rules, and the settings routes.
  *
  * Run with `node scripts/smoke.mjs`.
@@ -11,13 +11,13 @@
 import assert from 'node:assert/strict'
 import { DEFAULT_CONFIG, DEFAULT_ICON_URL, publicConfig, resolveConfig } from '../host/config.js'
 import { renderNotification } from '../host/messages.js'
-import { classifyApproval, BarkReminderRuntime } from '../host/runtime.js'
+import { classifyApproval, BarkRuntime } from '../host/runtime.js'
 import { createRoutes } from '../host/http.js'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 /** One fake live agent backed by one fake session. */
-function makeAgent({ cwd = '/tmp/dsh-bark-reminder-fixture', status = 'idle' } = {}) {
+function makeAgent({ cwd = '/tmp/dsh-bark-fixture', status = 'idle' } = {}) {
   const session = { id: 'session-1', header: { cwd } }
   return {
     id: 'session-1',
@@ -84,7 +84,7 @@ assert.equal(defaults.config.level, 'active')
 assert.equal(defaults.config.titleTemplate, '[DSH] {sessionTitle}')
 assert.equal(defaults.config.bodyTemplate, '{detail}')
 assert.equal(defaults.config.icon, DEFAULT_ICON_URL)
-assert.equal(DEFAULT_ICON_URL, 'https://raw.githubusercontent.com/chofuhoyu/dsh-bark-reminder/main/icon.png')
+assert.equal(DEFAULT_ICON_URL, 'https://raw.githubusercontent.com/chofuhoyu/dsh-bark/main/icon.png')
 
 // A profile saved before the default existed stores an empty icon; it must
 // resolve to the project artwork rather than Bark's native icon.
@@ -150,13 +150,13 @@ const plain = classifyApproval({ toolName: 'edit', displayReason: { en: 'Allow t
 assert.equal(plain.kind, 'approval')
 assert.equal(plain.reason, '允许这次编辑吗？')
 
-// -- approval reminder -----------------------------------------------------
+// -- approval notification -----------------------------------------------------
 
 {
   requests.length = 0
   const agent = makeAgent()
   const { ctx, listeners } = makeContext(agent)
-  const runtime = new BarkReminderRuntime(ctx, resolveConfig(undefined).config)
+  const runtime = new BarkRuntime(ctx, resolveConfig(undefined).config)
   runtime.install()
   const outcome = await listeners.get('approval/request')({
     agent,
@@ -190,7 +190,7 @@ assert.equal(plain.reason, '允许这次编辑吗？')
   runtime.dispose()
   requests.length = 0
   const { ctx: quietCtx, listeners: quietListeners } = makeContext(agent)
-  const quiet = new BarkReminderRuntime(quietCtx, resolveConfig({ triggers: { review: false } }).config)
+  const quiet = new BarkRuntime(quietCtx, resolveConfig({ triggers: { review: false } }).config)
   quiet.install()
   await quietListeners.get('approval/request')({
     agent,
@@ -209,7 +209,7 @@ assert.equal(plain.reason, '允许这次编辑吗？')
   requests.length = 0
   const agent = makeAgent()
   const { ctx, listeners } = makeContext(agent)
-  const runtime = new BarkReminderRuntime(ctx, resolveConfig({}).config)
+  const runtime = new BarkRuntime(ctx, resolveConfig({}).config)
   runtime.install()
   await listeners.get('user-questions/request')({
     agent,
@@ -232,7 +232,7 @@ assert.equal(plain.reason, '允许这次编辑吗？')
   const agent = makeAgent()
   const { ctx, listeners } = makeContext(agent)
   const config = resolveConfig({ idleDelayMs: 0 }).config
-  const runtime = new BarkReminderRuntime(ctx, config)
+  const runtime = new BarkRuntime(ctx, config)
   runtime.install()
   listeners.get('agent/error')({ agent, turn: 3, step: 2, error: new Error('model request failed') })
   await wait(30)
@@ -240,7 +240,7 @@ assert.equal(plain.reason, '允许这次编辑吗？')
   assert.equal(requests[0].body.title, '[DSH] Fixture session')
   assert.match(requests[0].body.body, /^DSH 因错误停止：/)
   assert.match(requests[0].body.body, /model request failed/)
-  // The same turn's idle must not become a second reminder.
+  // The same turn's idle must not become a second notification.
   listeners.get('agent/status')({ agent, status: 'idle' })
   await wait(30)
   assert.equal(requests.length, 1)
@@ -263,7 +263,7 @@ assert.equal(plain.reason, '允许这次编辑吗？')
     return undefined
   }
   const config = resolveConfig({ idleDelayMs: 0 }).config
-  const runtime = new BarkReminderRuntime(ctx, config)
+  const runtime = new BarkRuntime(ctx, config)
   runtime.install()
 
   // An armed goal continues by itself, so this idle is not an end.
@@ -297,7 +297,7 @@ assert.equal(plain.reason, '允许这次编辑吗？')
 {
   const agent = makeAgent()
   const { ctx } = makeContext(agent, { services: { credentials: undefined } })
-  const runtime = new BarkReminderRuntime(ctx, resolveConfig({}).config)
+  const runtime = new BarkRuntime(ctx, resolveConfig({}).config)
   const stored = await runtime.setDeviceKey('fallback-device-key')
   assert.deepEqual(stored, { store: 'config' })
   assert.equal(await runtime.resolveDeviceKey(), 'fallback-device-key')
@@ -322,7 +322,7 @@ assert.equal(plain.reason, '允许这次编辑吗？')
     describe: async () => ({ configured: true, source: 'file', writable: true }),
   }
   const { ctx } = makeContext(agent, { services: { credentials } })
-  const runtime = new BarkReminderRuntime(ctx, resolveConfig({}).config)
+  const runtime = new BarkRuntime(ctx, resolveConfig({}).config)
   runtime.config = { ...runtime.config, deviceKey: 'old-fallback-copy' }
   const stored = await runtime.setDeviceKey('credential-key')
   assert.equal(written, 'credential-key')
@@ -345,13 +345,13 @@ assert.equal(plain.reason, '允许这次编辑吗？')
       },
     },
   })
-  const runtime = new BarkReminderRuntime(ctx, resolveConfig({}).config)
+  const runtime = new BarkRuntime(ctx, resolveConfig({}).config)
   const routes = createRoutes(ctx, runtime)
   const configRoute = routes.find(route => route.path.endsWith('/config'))
   const keyRoute = routes.find(route => route.path.endsWith('/key'))
   const previewRoute = routes.find(route => route.path.endsWith('/preview'))
 
-  const read = await configRoute.fetch(new Request('http://localhost/api/bark-reminder/config'))
+  const read = await configRoute.fetch(new Request('http://localhost/api/bark/config'))
   assert.equal(read.status, 200)
   const document = await read.json()
   assert.equal(document.ok, true)
@@ -359,7 +359,7 @@ assert.equal(plain.reason, '允许这次编辑吗？')
   assert.equal(document.key.configured, true)
   assert.equal(document.deviceKeyRef, 'BARK_DEVICE_KEY')
 
-  const invalid = await configRoute.fetch(new Request('http://localhost/api/bark-reminder/config', {
+  const invalid = await configRoute.fetch(new Request('http://localhost/api/bark/config', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ config: { ...document.config, server: 'ftp://example.com' } }),
@@ -367,7 +367,7 @@ assert.equal(plain.reason, '允许这次编辑吗？')
   assert.equal(invalid.status, 422)
   assert.equal((await invalid.json()).code, 'invalid-config')
 
-  const accepted = await configRoute.fetch(new Request('http://localhost/api/bark-reminder/config', {
+  const accepted = await configRoute.fetch(new Request('http://localhost/api/bark/config', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ config: { ...document.config, group: 'Saved' } }),
@@ -378,7 +378,7 @@ assert.equal(plain.reason, '允许这次编辑吗？')
   assert.equal(saved[0].group, 'Saved')
   assert.equal(runtime.config.group, 'Saved')
 
-  const preview = await previewRoute.fetch(new Request('http://localhost/api/bark-reminder/preview', {
+  const preview = await previewRoute.fetch(new Request('http://localhost/api/bark/preview', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ titleTemplate: 'T · {kindLabel}', bodyTemplate: '{detail}', messageLocale: 'en' }),
@@ -387,7 +387,7 @@ assert.equal(plain.reason, '允许这次编辑吗？')
   const previewDocument = await preview.json()
   assert.match(previewDocument.title, /T · Auto review declined a step/)
 
-  const cleared = await keyRoute.fetch(new Request('http://localhost/api/bark-reminder/key', {
+  const cleared = await keyRoute.fetch(new Request('http://localhost/api/bark/key', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ clear: true }),

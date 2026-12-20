@@ -6,7 +6,7 @@
  * disturb the turn that triggered it.
  */
 
-/** How long one push may take before the reminder is reported as failed. */
+/** How long one push may take before the notification is reported as failed. */
 const REQUEST_TIMEOUT_MS = 12_000
 
 /** Largest response body read for an error explanation. */

@@ -1,5 +1,5 @@
 /**
- * Configuration surface of the Bark reminder plugin: defaults, coercion of
+ * Configuration surface of the Bark notification plugin: defaults, coercion of
  * hand-written patch values, and strict validation of page submissions.
  *
  * The plugin deliberately exports no Loader `Config` schema: the bundle is
@@ -17,7 +17,7 @@ export const DEVICE_KEY_REF = 'BARK_DEVICE_KEY'
  * Bark downloads the URL on the device and hands the bytes to iOS, which does
  * not decode SVG, so this points at the full-bleed PNG rendering of the bell.
  */
-export const DEFAULT_ICON_URL = 'https://raw.githubusercontent.com/chofuhoyu/dsh-bark-reminder/main/icon.png'
+export const DEFAULT_ICON_URL = 'https://raw.githubusercontent.com/chofuhoyu/dsh-bark/main/icon.png'
 
 /** Bark interruption levels, from quietest to most prominent. */
 export const LEVELS = ['passive', 'active', 'timeSensitive', 'critical']

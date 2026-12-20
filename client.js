@@ -1,22 +1,22 @@
 /**
- * Browser half of the Bark reminder bundle: one settings section that edits the
+ * Browser half of the Bark notification bundle: one settings section that edits the
  * plugin configuration and the device key, previews the push templates, and
  * sends a test notification. It talks to its Host half over the authenticated
- * `/api/bark-reminder` routes; no other Client service is required.
+ * `/api/bark` routes; no other Client service is required.
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-bark-reminder',
+  id: 'dsh-bark',
   factory(require) {
     const React = require('react')
     const h = React.createElement
     const { useCallback, useEffect, useLayoutEffect, useRef, useState } = React
 
     /** Locale namespace owned by this plugin. */
-    const NS = 'bark-reminder'
+    const NS = 'bark'
 
     /** Route prefix the Host registers; relative to the page document. */
-    const API = 'api/bark-reminder'
+    const API = 'api/bark'
 
     /** Quiet period after an edit before the page writes the configuration. */
     const AUTO_SAVE_DELAY_MS = 600
@@ -33,17 +33,17 @@ window.__ModuleLoader__.load({
 
     /** Copy for the page itself. */
     const en = {
-      nav: 'Bark reminders',
-      title: 'Bark reminders',
+      nav: 'Bark notifications',
+      title: 'Bark notifications',
       intro: 'When DSH requires your attention, it sends a notification to your iPhone.',
       'load.failed': 'Unable to load the settings',
       'load.retry': 'Retry',
-      'status.enabled': 'Reminders enabled',
-      'status.disabled': 'Reminders disabled',
+      'status.enabled': 'Notifications enabled',
+      'status.disabled': 'Notifications disabled',
       'status.keyConfigured': 'Device key configured',
       'status.keyMissing': 'No device key',
       'basic.title': 'Basics',
-      'basic.enabled': 'Enable Bark reminders',
+      'basic.enabled': 'Enable Bark notifications',
       'basic.enabledDesc': 'When disabled, no notifications are sent; this page remains editable.',
       'server.label': 'Bark server',
       'server.desc': 'The public server is used by default; set your own address for a self-hosted bark-server.',
@@ -96,8 +96,8 @@ window.__ModuleLoader__.load({
       'trigger.errorDesc': 'A session stopped because of an error.',
       'trigger.subagents': 'Include subagents',
       'trigger.subagentsDesc': 'Also notify for subagent sessions; typically noisy, so it is disabled by default.',
-      'idle.delay': 'Finished reminder delay',
-      'idle.delayDesc': 'Wait for this duration after the session becomes idle before notifying, so an answer currently being typed does not trigger a reminder.',
+      'idle.delay': 'Finished notification delay',
+      'idle.delayDesc': 'Wait for this duration after the session becomes idle before notifying, so an answer currently being typed does not trigger a notification.',
       'idle.seconds': 's',
       'content.title': 'Message content',
       'content.desc': 'Titles and bodies support the variables below; empty fields use the default copy.',
@@ -117,7 +117,7 @@ window.__ModuleLoader__.load({
       'content.langZh': '中文',
       'content.langEn': 'English',
       'var.kindLabel': 'Event label',
-      'var.kindLabelDesc': 'The event label for this reminder; it follows the message language.',
+      'var.kindLabelDesc': 'The event label for this notification; it follows the message language.',
       'var.kindLabelExample': 'Auto review declined a step',
       'var.detail': 'Generated detail',
       'var.detailDesc': 'The generated detail with the tool, reason, or question; this is the default body.',
@@ -127,12 +127,12 @@ window.__ModuleLoader__.load({
       'var.sessionTitleExample': 'Refactor the login flow',
       'var.project': 'Project',
       'var.projectDesc': 'Name of the project folder for this session.',
-      'var.projectExample': 'dsh-bark-reminder',
+      'var.projectExample': 'dsh-bark',
       'var.cwd': 'Working directory',
       'var.cwdDesc': 'Full working directory of the session.',
-      'var.cwdExample': '/Users/you/Code/dsh-bark-reminder',
+      'var.cwdExample': '/Users/you/Code/dsh-bark',
       'var.tool': 'Tool',
-      'var.toolDesc': 'Name of the tool that triggered the reminder.',
+      'var.toolDesc': 'Name of the tool that triggered the notification.',
       'var.toolExample': 'bash',
       'var.reason': 'Reason',
       'var.reasonDesc': 'Approval reason, auto-review note, or escalation explanation.',
@@ -176,7 +176,7 @@ window.__ModuleLoader__.load({
       'placeholder.optional': 'Optional',
       'limits.title': 'Rate and duplicates',
       'limits.dedupe': 'Duplicate window',
-      'limits.dedupeDesc': 'Repeated reminders for the same event within this window are dropped.',
+      'limits.dedupeDesc': 'Repeated notifications for the same event within this window are dropped.',
       'limits.rate': 'Per-minute limit',
       'limits.rateDesc': 'Notifications beyond the limit are dropped and logged once.',
       'unit.seconds': 's',
@@ -241,7 +241,7 @@ window.__ModuleLoader__.load({
       'relay.reset': 'Reset link',
       'relay.resetConfirm': 'Click again to invalidate the old link',
       'relay.resetDone': 'Link reset. Old pages are now invalid.',
-      'relay.panelUnpaired': 'Relay is not paired. Configure it in Settings → Bark reminders.',
+      'relay.panelUnpaired': 'Relay is not paired. Configure it in Settings → Bark notifications.',
       'relay.panelOffline': 'The relay is offline; actions are paused.',
       'relay.lastSync': 'Connection status updates automatically.',
       'relay.lastConnected': 'Last connected',
@@ -254,17 +254,17 @@ window.__ModuleLoader__.load({
 
     /** Chinese page copy. */
     const zh = {
-      nav: 'Bark 提醒',
-      title: 'Bark 提醒',
+      nav: 'Bark 通知',
+      title: 'Bark 通知',
       intro: '当 DSH 需要你处理时，会向 iPhone 推送一条通知。',
       'load.failed': '无法读取设置',
       'load.retry': '重试',
-      'status.enabled': '提醒已启用',
-      'status.disabled': '提醒已停用',
+      'status.enabled': '通知已启用',
+      'status.disabled': '通知已停用',
       'status.keyConfigured': '设备密钥已配置',
       'status.keyMissing': '尚未配置设备密钥',
       'basic.title': '基础',
-      'basic.enabled': '启用 Bark 提醒',
+      'basic.enabled': '启用 Bark 通知',
       'basic.enabledDesc': '关闭后不会发送任何通知，设置页仍可正常使用。',
       'server.label': 'Bark 服务器',
       'server.desc': '默认使用官方服务器；自建 bark-server 可填写自己的地址。',
@@ -301,7 +301,7 @@ window.__ModuleLoader__.load({
       'test.success': '测试通知已发送，请查看 iPhone。',
       'test.failed': '发送失败',
       'test.noKey': '请先配置设备密钥。',
-      'triggers.title': '提醒场景',
+      'triggers.title': '通知场景',
       'triggers.desc': '仅对勾选的场景发送通知。',
       'trigger.approval': '其他确认请求',
       'trigger.approvalDesc': '工具调用正在等待你的确认。',
@@ -316,9 +316,9 @@ window.__ModuleLoader__.load({
       'trigger.error': '运行出错',
       'trigger.errorDesc': '会话因错误停止。',
       'trigger.subagents': '包含子代理',
-      'trigger.subagentsDesc': '子代理等待确认或结束时也提醒；通常较为频繁，默认关闭。',
-      'idle.delay': '结束提醒延迟',
-      'idle.delayDesc': '会话空闲达到该时长后发送提醒，避免在输入过程中被打断。',
+      'trigger.subagentsDesc': '子代理等待确认或结束时也通知；通常较为频繁，默认关闭。',
+      'idle.delay': '结束通知延迟',
+      'idle.delayDesc': '会话空闲达到该时长后发送通知，避免在输入过程中被打断。',
       'idle.seconds': '秒',
       'content.title': '消息内容',
       'content.desc': '标题和正文支持以下变量；留空时使用默认文案。',
@@ -338,7 +338,7 @@ window.__ModuleLoader__.load({
       'content.langZh': '中文',
       'content.langEn': 'English',
       'var.kindLabel': '场景名称',
-      'var.kindLabelDesc': '本次提醒的场景名称，随消息语言变化。',
+      'var.kindLabelDesc': '本次通知的场景名称，随消息语言变化。',
       'var.kindLabelExample': '自动审查拦下了一项操作',
       'var.detail': '自动说明',
       'var.detailDesc': '自动生成的完整说明，包含工具名、理由或问题；默认正文就是它。',
@@ -348,12 +348,12 @@ window.__ModuleLoader__.load({
       'var.sessionTitleExample': '重构登录流程',
       'var.project': '项目名',
       'var.projectDesc': '会话所属项目目录的名称。',
-      'var.projectExample': 'dsh-bark-reminder',
+      'var.projectExample': 'dsh-bark',
       'var.cwd': '工作目录',
       'var.cwdDesc': '会话的完整工作目录。',
-      'var.cwdExample': '/Users/you/Code/dsh-bark-reminder',
+      'var.cwdExample': '/Users/you/Code/dsh-bark',
       'var.tool': '工具名',
-      'var.toolDesc': '触发提醒的工具名。',
+      'var.toolDesc': '触发通知的工具名。',
       'var.toolExample': 'bash',
       'var.reason': '原因',
       'var.reasonDesc': '审批理由、自动审查意见或提权说明。',
@@ -378,10 +378,10 @@ window.__ModuleLoader__.load({
       'var.turnExample': '4',
       'var.goal': '目标',
       'var.goalDesc': '关联目标的文本。',
-      'var.goalExample': '完成提醒插件',
+      'var.goalExample': '完成通知插件',
       'style.title': '通知样式',
-      'style.level': '提醒级别',
-      'style.levelDesc': '普通：正常提醒；时效性：可穿透专注模式；静默：仅加入通知中心；紧急：忽略静音与勿扰。',
+      'style.level': '通知级别',
+      'style.levelDesc': '普通：正常通知；时效性：可穿透专注模式；静默：仅加入通知中心；紧急：忽略静音与勿扰。',
       'style.sound': '铃声',
       'style.soundDesc': 'Bark 铃声名称（如 minuet）；留空则使用 App 默认铃声。',
       'style.group': '通知分组',
@@ -397,7 +397,7 @@ window.__ModuleLoader__.load({
       'placeholder.optional': '可选',
       'limits.title': '频率与去重',
       'limits.dedupe': '去重窗口',
-      'limits.dedupeDesc': '同一事件在该时间窗口内的重复提醒将被丢弃。',
+      'limits.dedupeDesc': '同一事件在该时间窗口内的重复通知将被丢弃。',
       'limits.rate': '每分钟上限',
       'limits.rateDesc': '超出上限的通知将被丢弃，并在日志中记录一条警告。',
       'unit.seconds': '秒',
@@ -462,7 +462,7 @@ window.__ModuleLoader__.load({
       'relay.reset': '重置会话链接',
       'relay.resetConfirm': '再次点击确认重置，旧链接会立即失效',
       'relay.resetDone': '链接已重置，旧页面已失效。',
-      'relay.panelUnpaired': '尚未配对中继，请在「设置 → Bark 提醒 → 中继连接」中完成配置。',
+      'relay.panelUnpaired': '尚未配对中继，请在「设置 → Bark 通知 → 中继连接」中完成配置。',
       'relay.panelOffline': '中继当前离线，所有操作暂停。',
       'relay.lastSync': '连接状态会自动更新。',
       'relay.lastConnected': '最近连接',
@@ -1935,25 +1935,25 @@ window.__ModuleLoader__.load({
      */
     function apply(ctx) {
       const t = ctx.locale.bind(NS)
-      ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'bark-reminder: dictionaries')
+      ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'bark: dictionaries')
       ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({
         name: 'settings.section',
-        id: 'bark-reminder',
+        id: 'bark',
         order: 26,
         label: () => t('nav'),
         locale: NS,
-      }, BarkPage)), 'bark-reminder: settings page')
+      }, BarkPage)), 'bark: settings page')
       ctx.effect(() => ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
         name: 'settings.section.icon',
-        id: 'bark-reminder',
-      }, BellIcon)), 'bark-reminder: settings icon')
+        id: 'bark',
+      }, BellIcon)), 'bark: settings icon')
       ctx.effect(() => ctx.slots.inject('conversation.session.panel.section', () => ctx.slots.register({
         name: 'conversation.session.panel.section',
         id: 'bark-relay',
         order: 80,
         label: () => t('relay.panelTitle'),
         locale: NS,
-      }, props => h(RelaySessionPanel, { ...props, t }))), 'bark-reminder: relay session panel')
+      }, props => h(RelaySessionPanel, { ...props, t }))), 'bark: relay session panel')
     }
 
     return { inject: ['slots', 'locale'], apply }

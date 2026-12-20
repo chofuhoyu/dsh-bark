@@ -591,7 +591,9 @@ window.__ModuleLoader__.load({
 .bark-relay-link-title { font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); }
 .bark-relay-help { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; padding:0; border:0.5px solid var(--dsw-alias-border-l3); border-radius:50%; background:transparent; color:var(--dsw-alias-label-tertiary); font-family:inherit; font-size:11px; line-height:1; cursor:help; user-select:none; }
 .bark-relay-help:hover, .bark-relay-help:focus-visible { color:var(--dsw-alias-label-primary); border-color:var(--dsw-alias-border-l4); outline:none; }
-.bark-relay-tip { position:fixed; z-index:1100; left:0; top:0; width:max-content; max-width:240px; padding:7px 9px; border:0.5px solid var(--dsw-alias-border-l3); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-secondary); font-size:11.5px; line-height:17px; box-shadow:var(--dsw-shadow-lv2); pointer-events:none; }
+.bark-relay-tip { position:fixed; z-index:1100; left:0; top:0; display:inline-flex; align-items:safe center; width:max-content; max-width:min(280px, calc(100vw - 24px)); max-height:calc(100vh - 24px); box-sizing:border-box; overflow:auto; padding:3px 7px; border:0; border-radius:var(--dsw-radius-sm); background:var(--dsw-alias-tooltip-bg); color:var(--dsw-alias-tooltip-label); font-size:13px; line-height:20px; white-space:pre-line; overflow-wrap:break-word; pointer-events:none; animation:bark-relay-tip-in 150ms var(--ds-ease-in-out); }
+@keyframes bark-relay-tip-in { from { opacity:0; } }
+@media (prefers-reduced-motion: reduce) { .bark-relay-tip { animation:none; } }
 .bark-relay-panel .bark-relay-copy { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; gap:4px; width:auto; min-width:32px; height:32px; padding:0 7px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); color:var(--dsw-alias-label-secondary); }
 .bark-relay-copy svg { display:block; }
 .bark-relay-panel .bark-relay-copy:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }

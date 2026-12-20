@@ -171,7 +171,7 @@ if (source.includes('bark-relay-copy-label') || source.includes('bark-relay-copy
 }
 
 // The disclosure must name what it reveals, and the link-reset action must
-// read as a red danger button beside the neutral admin link.
+// read as a subtle red-outlined danger button beside the neutral admin link.
 if (dicts.zh['relay.panelMore'] !== '详细信息' || dicts.en['relay.panelMore'] !== 'Details') {
   problems.push('client: the relay details summary label is out of date')
 }
@@ -181,9 +181,15 @@ if (resetAction === null || !/(?:^| )danger(?: |$)/.test(resetAction[1])) {
 }
 const dangerActionCss = source.match(/\.bark-relay-panel \.bark-relay-detail-actions > \.danger \{([^}]*)\}/)
 if (dangerActionCss === null
-  || !dangerActionCss[1].includes('background:var(--dsw-alias-state-error-primary)')
-  || !dangerActionCss[1].includes('color:var(--dsw-alias-label-primary-foreground)')) {
-  problems.push('client: the relay link reset button is not styled as a red button')
+  || !dangerActionCss[1].includes('border-color:var(--dsw-alias-state-error-primary)')
+  || !dangerActionCss[1].includes('background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent)')
+  || !dangerActionCss[1].includes('color:var(--dsw-alias-state-error-primary)')) {
+  problems.push('client: the relay link reset button is not styled as a subtle red-outlined danger button')
+}
+const dangerActionHoverCss = source.match(/\.bark-relay-panel \.bark-relay-detail-actions > \.danger:hover:not\(:disabled\) \{([^}]*)\}/)
+if (dangerActionHoverCss === null
+  || !dangerActionHoverCss[1].includes('background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent)')) {
+  problems.push('client: the relay link reset hover is not styled as a subtle red warning')
 }
 
 if (problems.length > 0) {

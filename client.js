@@ -629,8 +629,8 @@ window.__ModuleLoader__.load({
 .bark-relay-more-body { display:flex; flex-direction:column; gap:8px; padding-top:4px; }
 .bark-relay-detail-actions { display:flex; align-items:stretch; gap:6px; }
 .bark-relay-panel .bark-relay-detail-actions > * { flex:1 1 0; min-width:0; min-height:34px; height:auto; padding:5px 6px; justify-content:center; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); font-size:12px; line-height:1.35; text-align:center; white-space:normal; }
-.bark-relay-panel .bark-relay-detail-actions > .danger { border-color:var(--dsw-alias-state-error-primary); background:var(--dsw-alias-state-error-primary); color:var(--dsw-alias-label-primary-foreground); }
-.bark-relay-panel .bark-relay-detail-actions > .danger:hover:not(:disabled) { background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 86%, var(--dsw-alias-label-primary)); }
+.bark-relay-panel .bark-relay-detail-actions > .danger { border-color:var(--dsw-alias-state-error-primary); background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); color:var(--dsw-alias-state-error-primary); }
+.bark-relay-panel .bark-relay-detail-actions > .danger:hover:not(:disabled) { background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent); }
 .bark-btn-link { color:var(--dsw-alias-label-primary); text-decoration:none; }
 @media (max-width: 620px) {
   .bark-tiles { grid-template-columns:1fr; }

@@ -138,6 +138,21 @@ for (const language of languages) {
   }
 }
 
+// The relay help bubble must leave the session panel's scrolling layer: a
+// tooltip rendered inline widens the panel's scroll range and gets clipped at
+// its edge. Assert the slot document portal and the viewport-fixed bubble.
+if (source.match(/const Portal = useDocumentPortal\(\)/) === null
+  || source.match(/h\(Portal, \{[^}]*\}[\s\S]*?className: 'bark-relay-tip'/) === null) {
+  problems.push('client: the relay help tooltip does not use the slot document portal')
+}
+const relayTipCss = source.match(/\.bark-relay-tip \{([^}]*)\}/)
+if (relayTipCss === null || !/\bposition:fixed\b/.test(relayTipCss[1])) {
+  problems.push('client: the relay help tooltip is not positioned against the viewport')
+}
+if (source.includes('bark-relay-help-wrap')) {
+  problems.push('client: the inline relay help tooltip wrapper still exists')
+}
+
 if (problems.length > 0) {
   console.error(`client check failed:\n${problems.join('\n')}`)
   process.exitCode = 1

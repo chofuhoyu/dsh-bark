@@ -248,6 +248,7 @@ window.__ModuleLoader__.load({
       'relay.linkForSession': 'Anyone with this link can view this session and interact with it while this DSH is online.',
       'relay.panelMore': 'More',
       'relay.panelRefresh': 'Refresh relay status',
+      'relay.panelRefreshing': 'Refreshing relay status…',
       'relay.loading': 'Loading relay status…',
     }
 
@@ -468,6 +469,7 @@ window.__ModuleLoader__.load({
       'relay.linkForSession': '拿到链接的人都可以查看此会话并与 AI 交互，前提是当前 DSH 在线。',
       'relay.panelMore': '更多',
       'relay.panelRefresh': '刷新中继状态',
+      'relay.panelRefreshing': '正在刷新中继状态…',
       'relay.loading': '正在读取中继状态…',
     }
 
@@ -585,13 +587,18 @@ window.__ModuleLoader__.load({
 .bark-relay-linkbox { display:flex; align-items:center; gap:6px; padding:6px 8px 6px 10px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-1); }
 .bark-relay-link { flex:1; min-width:0; font-size:12px; line-height:18px; word-break:break-all; color:var(--dsw-alias-label-primary); text-decoration:none; }
 .bark-relay-link:hover { text-decoration:underline; }
-.bark-relay-link-head { display:flex; align-items:center; gap:5px; min-height:18px; }
+.bark-relay-link-head { display:flex; position:relative; align-items:center; gap:6px; min-height:20px; }
 .bark-relay-link-title { font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); }
-.bark-relay-help { display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; border:0.5px solid var(--dsw-alias-border-l3); border-radius:50%; color:var(--dsw-alias-label-tertiary); font-size:10px; line-height:1; cursor:help; user-select:none; }
+.bark-relay-help-wrap { position:relative; display:inline-flex; }
+.bark-relay-help { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; padding:0; border:0.5px solid var(--dsw-alias-border-l3); border-radius:50%; background:transparent; color:var(--dsw-alias-label-tertiary); font-family:inherit; font-size:11px; line-height:1; cursor:help; user-select:none; }
 .bark-relay-help:hover, .bark-relay-help:focus-visible { color:var(--dsw-alias-label-primary); border-color:var(--dsw-alias-border-l4); outline:none; }
-.bark-relay-copy { flex:0 0 auto; width:26px; height:26px; padding:0; color:var(--dsw-alias-label-secondary); }
+.bark-relay-tip { position:absolute; top:calc(100% + 6px); left:-4px; z-index:30; width:max-content; max-width:240px; padding:7px 9px; border:0.5px solid var(--dsw-alias-border-l3); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-secondary); font-size:11.5px; line-height:17px; box-shadow:var(--dsw-shadow-lv2); pointer-events:none; }
+.bark-relay-panel .bark-relay-copy { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; gap:4px; width:auto; min-width:32px; height:32px; padding:0 7px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); color:var(--dsw-alias-label-secondary); }
 .bark-relay-copy svg { display:block; }
-.bark-relay-copy.is-copied { color:var(--dsw-alias-state-success-primary); }
+.bark-relay-panel .bark-relay-copy:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
+.bark-relay-panel .bark-relay-copy.is-copied { color:var(--dsw-alias-state-success-primary); border-color:color-mix(in srgb, var(--dsw-alias-state-success-primary) 38%, transparent); animation:bark-relay-copy-pop 240ms ease; }
+.bark-relay-copy-label { font-size:11px; line-height:1; white-space:nowrap; }
+@keyframes bark-relay-copy-pop { 0% { transform:scale(0.92); } 60% { transform:scale(1.04); } 100% { transform:scale(1); } }
 .bark-relay-panel { display:flex; flex-direction:column; gap:8px; padding:4px 12px 10px; }
 .bark-relay-panel-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .bark-relay-panel-copy { min-width:0; flex:1; }
@@ -599,8 +606,11 @@ window.__ModuleLoader__.load({
 .bark-relay-panel-desc { margin:2px 0 0; font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); }
 .bark-relay-panel-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; }
 .bark-relay-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dsw-alias-label-tertiary); font-size:12px; font-weight:400; }
-.bark-relay-refresh { flex:0 0 auto; width:28px; padding:0; color:var(--dsw-alias-label-tertiary); }
+.bark-relay-panel .bark-relay-refresh { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; padding:0; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); color:var(--dsw-alias-label-secondary); }
 .bark-relay-refresh svg { display:block; }
+.bark-relay-panel .bark-relay-refresh:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
+.bark-relay-panel .bark-relay-refresh.is-spinning svg { animation:bark-relay-refresh-spin 800ms linear infinite; }
+@keyframes bark-relay-refresh-spin { to { transform:rotate(360deg); } }
 .bark-relay-panel-empty { display:flex; flex-direction:column; align-items:flex-start; gap:4px; }
 .bark-relay-panel-empty .bark-relay-panel-desc { margin:0; }
 .bark-relay-panel .bark-relay-panel-actions { margin-top:0; }
@@ -615,11 +625,11 @@ window.__ModuleLoader__.load({
 .bark-relay-more > summary::-webkit-details-marker { display:none; }
 .bark-relay-more > summary:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px; border-radius:var(--dsw-radius-sm); }
 .bark-relay-more-caret { display:inline-flex; align-items:center; justify-content:center; transition:transform 120ms ease; }
-.bark-relay-more-caret svg { display:block; width:15px; height:15px; }
+.bark-relay-more-caret svg { display:block; width:16px; height:16px; }
 .bark-relay-more[open] .bark-relay-more-caret { transform:rotate(180deg); }
 .bark-relay-more-body { display:flex; flex-direction:column; gap:8px; padding-top:4px; }
 .bark-relay-detail-actions { display:flex; align-items:stretch; gap:6px; }
-.bark-relay-detail-actions > * { flex:1 1 0; min-width:0; min-height:30px; height:auto; padding:4px 6px; justify-content:center; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); font-size:11px; line-height:1.35; text-align:center; white-space:normal; }
+.bark-relay-panel .bark-relay-detail-actions > * { flex:1 1 0; min-width:0; min-height:34px; height:auto; padding:5px 6px; justify-content:center; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); font-size:12px; line-height:1.35; text-align:center; white-space:normal; }
 .bark-btn-link { color:var(--dsw-alias-label-primary); text-decoration:none; }
 @media (max-width: 620px) {
   .bark-tiles { grid-template-columns:1fr; }
@@ -1020,6 +1030,9 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState('')
       const [busy, setBusy] = useState(false)
       const [copyState, setCopyState] = useState('')
+      const [refreshing, setRefreshing] = useState(false)
+      const [helpPinned, setHelpPinned] = useState(false)
+      const [helpHover, setHelpHover] = useState(false)
       const [resetArmed, setResetArmed] = useState(false)
       const mounted = useRef(true)
 
@@ -1055,13 +1068,40 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer)
       }, [resetArmed])
 
+      const refreshNow = async () => {
+        if (refreshing) return
+        setRefreshing(true)
+        const started = Date.now()
+        try { await load() } finally {
+          const remaining = 550 - (Date.now() - started)
+          if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining))
+          if (mounted.current) setRefreshing(false)
+        }
+      }
+
       const copy = async () => {
         if (!link?.url) return
+        let copied = false
         try {
           await navigator.clipboard.writeText(link.url)
-          setCopyState('copied')
-          setTimeout(() => { if (mounted.current) setCopyState('') }, 1800)
-        } catch { setError(t('relay.copy') + '失败') }
+          copied = true
+        } catch {
+          try {
+            const textarea = document.createElement('textarea')
+            textarea.value = link.url
+            textarea.setAttribute('readonly', '')
+            textarea.style.position = 'fixed'
+            textarea.style.opacity = '0'
+            document.body.append(textarea)
+            textarea.select()
+            copied = document.execCommand('copy')
+            textarea.remove()
+          } catch { copied = false }
+        }
+        if (!copied) { setError(t('relay.copy') + '失败'); return }
+        setError('')
+        setCopyState('copied')
+        setTimeout(() => { if (mounted.current) setCopyState('') }, 2200)
       }
 
       const reset = async () => {
@@ -1075,15 +1115,16 @@ window.__ModuleLoader__.load({
 
       const state = status?.state ?? 'unpaired'
       const info = relayStatusInfo(status, t)
+      const helpOpen = helpPinned || helpHover
       const configured = typeof status?.instanceId === 'string' && status.instanceId !== ''
       const adminUrl = `${String(status?.relayUrl || 'https://bark.ryohai.fun').replace(/\/+$/, '')}/`
-      const refreshIcon = h('svg', { viewBox: '0 0 24 24', width: 15, height: 15, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+      const refreshIcon = h('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         h('path', { d: 'M20 11a8 8 0 0 0-14.8-4M4 4v4h4M4 13a8 8 0 0 0 14.8 4M20 20v-4h-4' }))
-      const copyIcon = h('svg', { viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+      const copyIcon = h('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         h('rect', { x: 9, y: 9, width: 11, height: 11, rx: 2 }), h('path', { d: 'M5 15V6a2 2 0 0 1 2-2h9' }))
-      const checkIcon = h('svg', { viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+      const checkIcon = h('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         h('path', { d: 'm5 12.5 4.5 4.5L19 7.5' }))
-      const chevronIcon = h('svg', { viewBox: '0 0 24 24', width: 15, height: 15, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+      const chevronIcon = h('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         h('path', { d: 'm6 9 6 6 6-6' }))
       const meta = configured
         ? h('dl', { className: 'bark-relay-meta' },
@@ -1106,7 +1147,12 @@ window.__ModuleLoader__.load({
                 h('span', { className: `bark-relay-dot ${info.cls}`, 'aria-hidden': true }),
                 h('span', null, status === undefined ? t('relay.loading') : info.label),
                 status?.label ? h('span', { className: 'bark-relay-name', title: status.label }, status.label) : null)),
-            h('button', { type: 'button', className: 'bark-btn small bark-relay-refresh', onClick: () => { void load() }, 'aria-label': t('relay.panelRefresh'), title: t('relay.panelRefresh') }, refreshIcon)),
+            h('button', {
+              type: 'button', className: `bark-btn small bark-relay-refresh${refreshing ? ' is-spinning' : ''}`,
+              onClick: () => { void refreshNow() }, disabled: refreshing, 'aria-busy': refreshing ? 'true' : 'false',
+              'aria-label': refreshing ? t('relay.panelRefreshing') : t('relay.panelRefresh'),
+              title: refreshing ? t('relay.panelRefreshing') : t('relay.panelRefresh'),
+            }, refreshIcon)),
           state === 'unpaired'
             ? h('div', { className: 'bark-relay-panel-empty' },
               h('p', { className: 'bark-relay-panel-desc' }, t('relay.panelUnpaired')),
@@ -1124,14 +1170,22 @@ window.__ModuleLoader__.load({
             ? h(React.Fragment, null,
               h('div', { className: 'bark-relay-link-head' },
                 h('span', { className: 'bark-relay-link-title' }, t('relay.panelLink')),
-                h('span', { className: 'bark-relay-help', role: 'img', tabIndex: 0, 'aria-label': t('relay.linkForSession'), title: t('relay.linkForSession') }, '?')),
+                h('span', { className: 'bark-relay-help-wrap', onMouseEnter: () => setHelpHover(true), onMouseLeave: () => setHelpHover(false) },
+                  h('button', {
+                    type: 'button', className: 'bark-relay-help', 'aria-label': t('relay.linkForSession'),
+                    'aria-expanded': helpOpen, onClick: () => setHelpPinned((open) => !open),
+                    onFocus: () => setHelpHover(true),
+                    onBlur: () => { setHelpHover(false); setHelpPinned(false) },
+                    onKeyDown: (event) => { if (event.key === 'Escape') { setHelpPinned(false); setHelpHover(false) } },
+                  }, '?'),
+                  helpOpen ? h('span', { className: 'bark-relay-tip', role: 'tooltip' }, t('relay.linkForSession')) : null)),
               h('div', { className: 'bark-relay-linkbox' },
                 h('a', { className: 'bark-relay-link', href: link.url, target: '_blank', rel: 'noopener noreferrer', title: link.url }, link.url),
                 h('button', {
                   type: 'button', className: `bark-btn small bark-relay-copy${copyState === 'copied' ? ' is-copied' : ''}`,
                   onClick: copy, 'aria-label': copyState === 'copied' ? t('relay.copied') : t('relay.copy'),
                   title: copyState === 'copied' ? t('relay.copied') : t('relay.copy'),
-                }, copyState === 'copied' ? checkIcon : copyIcon)))
+                }, copyState === 'copied' ? h(React.Fragment, null, checkIcon, h('span', { className: 'bark-relay-copy-label' }, t('relay.copied'))) : copyIcon)))
             : info.cls === 'connected'
               ? h('p', { className: 'bark-relay-panel-desc' }, t('relay.panelNoLink'))
               : null,

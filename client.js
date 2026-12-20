@@ -1076,6 +1076,15 @@ window.__ModuleLoader__.load({
       const helpOpen = helpPinned || helpHover
       const mounted = useRef(true)
 
+      const closeHelp = useCallback(() => {
+        setHelpHover(false)
+        setHelpPinned(false)
+      }, [])
+
+      const onHelpKeyDown = useCallback((event) => {
+        if (event.key === 'Escape') closeHelp()
+      }, [closeHelp])
+
       const load = useCallback(async () => {
         try {
           const statusResult = await api('relay/status')
@@ -1122,14 +1131,20 @@ window.__ModuleLoader__.load({
         place()
         const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null
         observer?.observe(tip)
+        const onPointerDown = (event) => {
+          if (event.target instanceof Node && anchor.contains(event.target)) return
+          closeHelp()
+        }
+        document.addEventListener('pointerdown', onPointerDown)
         window.addEventListener('resize', place)
         window.addEventListener('scroll', place, true)
         return () => {
           observer?.disconnect()
+          document.removeEventListener('pointerdown', onPointerDown)
           window.removeEventListener('resize', place)
           window.removeEventListener('scroll', place, true)
         }
-      }, [helpOpen])
+      }, [helpOpen, closeHelp])
 
       const refreshNow = async () => {
         if (refreshing) return
@@ -1239,10 +1254,9 @@ window.__ModuleLoader__.load({
                   onFocus: () => setHelpHover(true),
                   onBlur: () => { setHelpHover(false); setHelpPinned(false) },
                   onClick: () => setHelpPinned((open) => !open),
-                  onKeyDown: (event) => { if (event.key === 'Escape') { setHelpPinned(false); setHelpHover(false) } },
                 }, '?'),
                 helpOpen
-                  ? h(Portal, null, h('span', {
+                  ? h(Portal, { onKeyDown: onHelpKeyDown }, h('span', {
                     ref: helpTipRef, id: helpTipId, className: 'bark-relay-tip', role: 'tooltip',
                     style: { visibility: 'hidden' },
                   }, t('relay.linkForSession')))

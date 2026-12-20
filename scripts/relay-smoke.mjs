@@ -288,4 +288,29 @@ assert.equal(parsed.config.relayUrl, 'https://relay.example')
 assert.equal(parsed.config.relayEnabled, true)
 assert.equal(parsed.config.relaySlot, 'ABC123')
 
+// The name belongs to the connection key: pairing sends no name, adopts the
+// label returned by the relay, and follows admin renames on the live socket.
+{
+  const pairConfig = resolveConfig({}, { strict: true }).config
+  const pairRuntime = new BarkReminderRuntime(ctx, pairConfig)
+  let enrollBody
+  const pairRelay = new RelayBridge(ctx, pairRuntime, {
+    fetch: async (_url, options) => {
+      enrollBody = JSON.parse(String(options.body))
+      return { ok: true, status: 200, json: async () => ({ ok: true, instanceId: 'inst_pair', label: '办公室主机', protocol: 1 }) }
+    },
+  })
+  pairRelay.connect = () => {}
+  await pairRelay.pair('dshk_test', 'https://relay.example')
+  assert.equal(enrollBody.label, undefined)
+  assert.equal(pairRuntime.config.relayLabel, '办公室主机')
+  assert.equal((await pairRelay.status()).label, '办公室主机')
+  await pairRelay.handleMessage({}, JSON.stringify({ type: 'notify', method: 'instance.updated', params: { label: '新名字' } }))
+  assert.equal(pairRuntime.config.relayLabel, '新名字')
+  assert.equal((await pairRelay.status()).label, '新名字')
+  assert.equal(pairRelay.updateServerLabel('  '), false)
+  assert.equal(pairRuntime.config.relayLabel, '新名字')
+  pairRelay.dispose()
+}
+
 console.log('relay smoke ok')

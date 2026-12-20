@@ -213,9 +213,9 @@ window.__ModuleLoader__.load({
       'relay.desc': 'Connect this DSH profile to the relay so Bark notifications can carry an interactive session link. Every profile has its own instance identity.',
       'relay.url': 'Relay address',
       'relay.label': 'Instance name',
-      'relay.labelPlaceholder': 'e.g. Office workstation',
       'relay.code': 'Connection key',
       'relay.codePlaceholder': 'Paste a one-time key generated in the relay admin console',
+      'relay.keyNamesInstance': 'The instance name comes from the connection key — set it in the admin console when generating the key. Renaming the instance there updates this page.',
       'relay.pair': 'Pair and connect',
       'relay.pairing': 'Pairing…',
       'relay.unpair': 'Unpair',
@@ -431,9 +431,9 @@ window.__ModuleLoader__.load({
       'relay.desc': '把这个 DSH profile 连接到中继，让 Bark 通知携带可交互的会话链接。每个 profile 都有独立的实例身份。',
       'relay.url': '中继地址',
       'relay.label': '实例名称',
-      'relay.labelPlaceholder': '例如：办公室主机',
       'relay.code': '连接密钥',
       'relay.codePlaceholder': '粘贴中继管理后台生成的一次性连接密钥',
+      'relay.keyNamesInstance': '实例名称来自连接密钥——在管理后台生成密钥时填写。之后在管理后台重命名实例，这里也会同步更新。',
       'relay.pair': '配对并连接',
       'relay.pairing': '配对中…',
       'relay.unpair': '解除配对',
@@ -850,7 +850,6 @@ window.__ModuleLoader__.load({
     function RelaySettingsCard({ t }) {
       const [status, setStatus] = useState(undefined)
       const [relayUrl, setRelayUrl] = useState('https://bark.ryohai.fun')
-      const [label, setLabel] = useState('')
       const [code, setCode] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
@@ -892,7 +891,7 @@ window.__ModuleLoader__.load({
         if (busy) return
         setBusy(true); setError(''); setNotice('')
         try {
-          await api('relay/pair', { method: 'POST', body: { code: code.trim(), label: label.trim(), relayUrl: relayUrl.trim() }, timeout: 25_000 })
+          await api('relay/pair', { method: 'POST', body: { code: code.trim(), relayUrl: relayUrl.trim() }, timeout: 25_000 })
           setCode('')
           setNotice(t('relay.pairSuccess'))
           await load()
@@ -914,7 +913,7 @@ window.__ModuleLoader__.load({
         setBusy(true); setError(''); setNotice('')
         try {
           const result = await api('relay/unpair', { method: 'POST', timeout: 15_000 })
-          setStatus(result.status); setUnpairArmed(false); setLabel(''); setNotice(t('relay.unpairSuccess'))
+          setStatus(result.status); setUnpairArmed(false); setNotice(t('relay.unpairSuccess'))
         } catch (caught) { setError(caught.message) } finally { if (mounted.current) setBusy(false) }
       }
 
@@ -939,19 +938,13 @@ window.__ModuleLoader__.load({
                 onChange: event => setRelayUrl(event.target.value),
               })),
             h('label', { className: 'bark-relay-field' },
-              h('span', { className: 'bark-relay-label' }, t('relay.label')),
-              h('input', {
-                className: 'bark-input', type: 'text', maxLength: 120, required: true,
-                value: label, placeholder: t('relay.labelPlaceholder'),
-                onChange: event => setLabel(event.target.value),
-              })),
-            h('label', { className: 'bark-relay-field' },
               h('span', { className: 'bark-relay-label' }, t('relay.code')),
               h('input', {
                 className: 'bark-input', type: 'password', autoComplete: 'off', spellCheck: false, required: true,
                 value: code, placeholder: t('relay.codePlaceholder'),
                 onChange: event => setCode(event.target.value),
               })),
+            h('p', { className: 'bark-relay-note', style: { margin: '0' } }, t('relay.keyNamesInstance')),
             h('div', { className: 'bark-relay-inline' },
               h('button', { type: 'submit', className: 'bark-btn primary', disabled: busy }, busy ? t('relay.pairing') : t('relay.pair')),
               h('a', { className: 'bark-btn bark-btn-link', href: adminUrl, target: '_blank', rel: 'noopener noreferrer' }, t('relay.admin'))),

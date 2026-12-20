@@ -483,11 +483,20 @@ export class RelayBridge {
     // Status is polled by the native DSH UI; nothing else is needed here.
   }
 
-  async pair(code, label, relayUrl) {
+  /** Adopt the name the relay owns for this instance (enrollment label or admin rename). */
+  updateServerLabel(label) {
+    if (typeof label !== 'string') return false
+    const clean = label.trim().slice(0, 120)
+    if (!clean || clean === this.runtime.config.relayLabel) return false
+    this.runtime.config.relayLabel = clean
+    this.configuredLabel = clean
+    this.runtime.persistConfig?.()
+    return true
+  }
+
+  async pair(code, relayUrl) {
     const normalizedCode = String(code ?? '').trim()
-    const cleanLabel = String(label ?? '').trim().slice(0, 120)
     if (!normalizedCode) throw Object.assign(new Error('请输入管理员生成的连接密钥'), { code: 'bad_code' })
-    if (!cleanLabel) throw Object.assign(new Error('请填写实例名称'), { code: 'bad_label' })
     const url = normalizeRelayUrl(relayUrl ?? this.runtime.config.relayUrl)
     const creds = this.credentials
     if (!creds || typeof creds.set !== 'function') throw Object.assign(new Error('DSH 没有可用的凭据存储，无法安全保存实例私钥'), { code: 'no_credentials' })
@@ -513,7 +522,7 @@ export class RelayBridge {
     try {
       response = await this.fetchImpl(`${url}/relay/_api/enroll`, {
         method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ code: normalizedCode, label: cleanLabel, publicKey: publicDer, pluginVersion: this.version }),
+        body: JSON.stringify({ code: normalizedCode, publicKey: publicDer, pluginVersion: this.version }),
         signal: AbortSignal.timeout(20_000),
       })
     } catch (error) {
@@ -538,9 +547,12 @@ export class RelayBridge {
     this.disposeSessions()
     this.closeSocket('repair')
     this.clearIdentityCache()
-    Object.assign(this.runtime.config, { relayUrl: url, relayEnabled: true, relayLabel: cleanLabel, relaySlot: slot })
+    const serverLabel = typeof payload.label === 'string' && payload.label.trim() !== ''
+      ? payload.label.trim().slice(0, 120)
+      : (this.runtime.config.relayLabel || '')
+    Object.assign(this.runtime.config, { relayUrl: url, relayEnabled: true, relayLabel: serverLabel, relaySlot: slot })
     this.configuredInstanceId = payload.instanceId
-    this.configuredLabel = cleanLabel
+    this.configuredLabel = serverLabel
     this.state = 'connecting'
     this.lastError = null
     this.reconnectAttempt = 0
@@ -676,6 +688,7 @@ export class RelayBridge {
       return
     }
     if (message.type === 'ready') {
+      this.updateServerLabel(message.label)
       this.state = 'connected'
       this.lastError = null
       this.lastConnectedAt = Date.now()
@@ -689,6 +702,9 @@ export class RelayBridge {
         const change = message.params
         if (change.disabled) this.linkCache.delete(change.sessionId)
         else if (typeof change.url === 'string') this.linkCache.set(change.sessionId, change)
+      }
+      if (message.method === 'instance.updated' && message.params && typeof message.params.label === 'string') {
+        this.updateServerLabel(message.params.label)
       }
       return
     }

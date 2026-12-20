@@ -203,7 +203,7 @@ export function createRoutes(ctx, runtime, relay) {
     const body = await readJson(request)
     if (!body.ok) return body.response
     try {
-      const status = await relay.pair(body.value?.code, body.value?.label, body.value?.relayUrl ?? runtime.config.relayUrl)
+      const status = await relay.pair(body.value?.code, body.value?.relayUrl ?? runtime.config.relayUrl)
       return json({ ok: true, status })
     } catch (error) {
       ctx.logger.warn(`bark-reminder: relay pairing failed: ${error instanceof Error ? error.message : String(error)}`)

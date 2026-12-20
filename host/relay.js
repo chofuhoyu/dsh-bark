@@ -916,6 +916,10 @@ export class RelayBridge {
   async handleServerRequest(method, params) {
     const sessionId = String(params.sessionId ?? '')
     switch (method) {
+      case 'catalog.list':
+        return await this.catalog()
+      case 'session.create':
+        return await this.createSession(params)
       case 'session.attach': {
         if (!sessionId) throw Object.assign(new Error('缺少会话 ID'), { code: 'bad_request' })
         const session = await this.ensureActiveSession(sessionId)
@@ -1005,6 +1009,87 @@ export class RelayBridge {
       }
       default:
         throw Object.assign(new Error(`未知方法：${method}`), { code: 'unknown_method' })
+    }
+  }
+
+  catalogSession(sessionId, summary) {
+    const sid = String(sessionId)
+    const projected = summary?.projections?.values?.title
+    const title = typeof projected === 'string' && projected.trim() !== ''
+      ? projected
+      : this.liveTitle(sid)
+    return {
+      sessionId: sid,
+      title: typeof title === 'string' ? title.slice(0, 300) : '',
+      updatedAt: Number.isFinite(Number(summary?.updatedAt)) ? Number(summary.updatedAt) : 0,
+      running: summary?.running === true,
+      blank: summary?.blank === true,
+      agentAvailable: summary?.agentAvailable === true,
+    }
+  }
+
+  async catalog() {
+    const controller = this.ctx.get('sessionController')
+    const registry = this.ctx.get('workspaceRegistry')
+    if (!controller || typeof controller.list !== 'function') {
+      throw Object.assign(new Error('DSH 当前不支持读取会话列表'), { code: 'unavailable' })
+    }
+    if (!registry || typeof registry.list !== 'function') {
+      throw Object.assign(new Error('DSH 当前不支持读取工作区'), { code: 'unavailable' })
+    }
+    const listing = await controller.list({}, AbortSignal.timeout(20_000))
+    const summaries = new Map((Array.isArray(listing?.items) ? listing.items : []).map(item => [String(item.sessionId), item]))
+    const archived = new Set(Array.from(registry.archivedSessionIds ?? [], String))
+    const seen = new Set()
+    const workspaces = []
+    for (const workspace of registry.list()) {
+      const sessions = []
+      for (const rawId of Array.from(workspace.sessionIds ?? [])) {
+        const sid = String(rawId)
+        if (seen.has(sid) || archived.has(sid)) continue
+        const summary = summaries.get(sid)
+        if (summary?.origin === 'subagent' || summary?.origin === 'side') continue
+        seen.add(sid)
+        sessions.push(this.catalogSession(sid, summary))
+      }
+      sessions.sort((left, right) => right.updatedAt - left.updatedAt)
+      workspaces.push({
+        id: String(workspace.id),
+        title: String(workspace.title ?? ''),
+        path: String(workspace.path ?? ''),
+        sessions,
+      })
+    }
+    const otherSessions = []
+    for (const summary of summaries.values()) {
+      const sid = String(summary.sessionId)
+      if (seen.has(sid) || archived.has(sid)) continue
+      if (summary.origin === 'subagent' || summary.origin === 'side') continue
+      seen.add(sid)
+      otherSessions.push(this.catalogSession(sid, summary))
+    }
+    otherSessions.sort((left, right) => right.updatedAt - left.updatedAt)
+    return { workspaces, otherSessions: otherSessions.slice(0, 200) }
+  }
+
+  async createSession(params) {
+    const workspaceId = String(params.workspaceId ?? '')
+    if (!workspaceId) throw Object.assign(new Error('缺少工作区 ID'), { code: 'bad_request' })
+    const controller = this.ctx.get('sessionController')
+    if (!controller || typeof controller.create !== 'function') {
+      throw Object.assign(new Error('DSH 当前不支持创建会话'), { code: 'unavailable' })
+    }
+    const registry = this.ctx.get('workspaceRegistry')
+    if (registry && typeof registry.get === 'function' && !registry.get(workspaceId)) {
+      throw Object.assign(new Error('工作区不存在'), { code: 'not_found' })
+    }
+    const created = await controller.create({ workspaceId })
+    const sessionId = String(created?.sessionId ?? '')
+    if (!sessionId) throw Object.assign(new Error('DSH 没有返回新会话的 ID'), { code: 'bad_response' })
+    return {
+      sessionId,
+      title: this.liveTitle(sessionId),
+      ...(typeof created?.agentPreset === 'string' && created.agentPreset !== '' ? { agentPreset: created.agentPreset } : {}),
     }
   }
 

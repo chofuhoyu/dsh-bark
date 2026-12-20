@@ -64,6 +64,50 @@ function errorMessage(error) {
   }
 }
 
+/**
+ * Give downstream answerers (including DSH's own browser cards) a private,
+ * cancellable view of the request lifetime. When the relay wins the race the
+ * original answerer must be withdrawn; aborting the tool/turn's real signal
+ * would cancel the operation instead of just dismissing its card.
+ */
+function isolateAnswerSignal(request) {
+  const original = request.signal
+  const controller = new AbortController()
+  let listening = false
+  const forwardAbort = () => {
+    if (!controller.signal.aborted) controller.abort(original?.reason)
+  }
+  if (original) {
+    if (original.aborted) forwardAbort()
+    else {
+      original.addEventListener('abort', forwardAbort, { once: true })
+      listening = true
+    }
+  }
+  let installed = false
+  try {
+    request.signal = controller.signal
+    installed = request.signal === controller.signal
+  } catch {
+    installed = false
+  }
+  return () => {
+    if (listening) {
+      original.removeEventListener('abort', forwardAbort)
+      listening = false
+    }
+    if (!installed) return
+    if (!controller.signal.aborted) {
+      controller.abort(new Error('bark-reminder: the request was answered elsewhere'))
+    }
+    try {
+      request.signal = original
+    } catch {
+      /* the original signal still remains authoritative upstream */
+    }
+  }
+}
+
 /** Reminder runtime owned by one plugin activation. */
 export class BarkReminderRuntime {
   /**
@@ -308,10 +352,12 @@ export class BarkReminderRuntime {
     } catch (error) {
       this.ctx.logger.warn(`bark-reminder: could not expose approval to relay: ${errorMessage(error)}`)
     }
+    const finishAnswer = claim === undefined ? undefined : isolateAnswerSignal(request)
     let result
     try {
       result = next()
     } catch (error) {
+      finishAnswer?.()
       if (claim !== undefined) this.relay?.withdrawPending(sessionId, claim.id)
       settle()
       throw error
@@ -329,6 +375,7 @@ export class BarkReminderRuntime {
       error => ({ source: 'remote', error }),
     )
     return Promise.race([local, remote]).then((chosen) => {
+      finishAnswer?.()
       this.relay?.withdrawPending(sessionId, claim.id)
       settle()
       if ('error' in chosen) throw chosen.error
@@ -358,10 +405,12 @@ export class BarkReminderRuntime {
     } catch (error) {
       this.ctx.logger.warn(`bark-reminder: could not expose question to relay: ${errorMessage(error)}`)
     }
+    const finishAnswer = claim === undefined ? undefined : isolateAnswerSignal(request)
     let result
     try {
       result = next()
     } catch (error) {
+      finishAnswer?.()
       if (claim !== undefined) this.relay?.withdrawPending(sessionId, claim.id)
       settle()
       throw error
@@ -379,6 +428,7 @@ export class BarkReminderRuntime {
       error => ({ source: 'remote', error }),
     )
     return Promise.race([local, remote]).then((chosen) => {
+      finishAnswer?.()
       this.relay?.withdrawPending(sessionId, claim.id)
       settle()
       if ('error' in chosen) throw chosen.error

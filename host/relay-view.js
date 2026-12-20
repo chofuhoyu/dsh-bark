@@ -1,18 +1,105 @@
 /**
  * Normalize DSH Session wire events into the small, DSH-independent view the
- * relay page renders. This intentionally keeps the visible conversation plus
- * tool activity; system prompts, reasoning blocks and internal metadata stay
- * inside DSH.
+ * relay page renders. This keeps the visible conversation, source-attributed
+ * context disclosures, tool activity, pending inbox and TODO projection;
+ * system prompts, reasoning blocks and internal metadata stay inside DSH.
  */
 
 const MAX_TOOL_ARGUMENTS = 12_000
 const MAX_TOOL_RESULT = 24_000
 const MAX_MESSAGE_TEXT = 40_000
+const MAX_CONTEXT_LABEL = 240
+const MAX_TODO_ITEMS = 200
+const MAX_TODO_TEXT = 500
+const KNOWN_CONTEXT_FORMS = new Set(['instructions', 'catalog', 'snapshot', 'notice', 'relay', 'recall'])
 
 function clip(value, limit) {
   const text = typeof value === 'string' ? value : String(value ?? '')
   if (text.length <= limit) return text
   return `${text.slice(0, limit)}\n…（已截断）`
+}
+
+/** Read a short scalar without trusting the logged source shape. */
+function shortText(value, limit = MAX_CONTEXT_LABEL) {
+  if (typeof value !== 'string') return ''
+  const text = value.replace(/\s+/g, ' ').trim()
+  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
+}
+
+/**
+ * Project the durable context producer into the same small vocabulary the
+ * native Chat uses. Only a whitelisted label is sent to the relay; the raw
+ * source metadata and the model-facing text stay out of the compact summary.
+ */
+function contextInfo(source) {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    return { kind: 'unknown', form: null, role: 'inject', label: '', summary: null }
+  }
+  const kind = shortText(source.kind, 80) || 'unknown'
+  const form = typeof source.form === 'string' && KNOWN_CONTEXT_FORMS.has(source.form) ? source.form : null
+  let role = 'inject'
+  let label = kind
+  if (kind === 'agent-instructions') {
+    const names = []
+    for (const change of Array.isArray(source.changes) ? source.changes : []) {
+      const path = shortText(change?.path)
+      if (path && !names.includes(path)) names.push(path)
+    }
+    label = names.length > 0 ? names.join(', ') : kind
+  } else if (kind === 'skill-invocation') {
+    label = shortText(source.name) || kind
+  } else if (kind === 'session-reference') {
+    role = 'recall'
+    const names = []
+    for (const reference of Array.isArray(source.references) ? source.references : []) {
+      const name = shortText(reference?.label)
+      if (name && !names.includes(name)) names.push(name)
+    }
+    label = names.length > 0 ? names.join(', ') : kind
+  }
+  const summary = form === 'notice' ? shortText(source.summary) || null : null
+  return { kind, form, role, label: shortText(label), summary }
+}
+
+function normalizeTodos(value) {
+  if (!Array.isArray(value)) return []
+  const todos = []
+  for (const item of value) {
+    if (todos.length >= MAX_TODO_ITEMS) break
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const content = shortText(item.content, MAX_TODO_TEXT)
+    if (!content) continue
+    const status = item.status === 'completed' || item.status === 'in_progress' ? item.status : 'pending'
+    todos.push({ content, status })
+  }
+  return todos
+}
+
+function normalizeInbox(value) {
+  const queues = { 'next-turn': [], 'next-step': [] }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return queues
+  for (const target of ['next-turn', 'next-step']) {
+    const list = value[target]
+    if (Array.isArray(list)) queues[target] = list.filter(item => item && typeof item === 'object' && !Array.isArray(item))
+  }
+  return queues
+}
+
+function spliceInbox(queues, data) {
+  const target = data?.target
+  if (target !== 'next-turn' && target !== 'next-step') return false
+  const current = queues[target]
+  const start = Number(data.start)
+  const removed = data.removedCount === undefined ? 0 : Number(data.removedCount)
+  const inserted = Array.isArray(data.inserted)
+    ? data.inserted.filter(item => item && typeof item === 'object' && !Array.isArray(item))
+    : []
+  if (!Number.isSafeInteger(start) || start < 0 || start > current.length
+    || !Number.isSafeInteger(removed) || removed < 0 || start + removed > current.length) return false
+  const next = current.slice()
+  next.splice(start, removed, ...inserted)
+  queues[target] = next
+  return true
 }
 
 export function normalizeBlocks(content) {
@@ -79,6 +166,16 @@ export class ViewBuilder {
     this.seen = new Set()
     this.title = ''
     this.running = false
+    this.queues = { 'next-turn': [], 'next-step': [] }
+    this.todos = []
+  }
+
+  /** Replace queue/todo state with the authoritative projections of an opening snapshot. */
+  applyProjections(projections) {
+    const values = projections?.values
+    if (!values || typeof values !== 'object' || Array.isArray(values)) return
+    if (Object.hasOwn(values, 'inbox')) this.queues = normalizeInbox(values.inbox)
+    if (Object.hasOwn(values, 'todos')) this.todos = normalizeTodos(values.todos)
   }
 
   /** Apply one durable session event. Returns true when the visible view changed. */
@@ -92,7 +189,15 @@ export class ViewBuilder {
       case 'user/message': {
         const blocks = normalizeBlocks(data.content)
         if (!messageHasVisibleContent(blocks)) break
-        this.messages.push({ id: `m${event.seq}`, ...base, role: 'user', blocks })
+        const source = data.source && typeof data.source === 'object' && !Array.isArray(data.source) ? data.source : null
+        if (source?.kind === 'user') {
+          this.messages.push({ id: `m${event.seq}`, ...base, role: 'user', blocks })
+        } else {
+          // DSH logs every injected context as a user-role message with a
+          // non-user source. Keep that distinction instead of showing a wall
+          // of system-reminder text as if the human had written it.
+          this.messages.push({ id: `m${event.seq}`, ...base, role: 'context', context: contextInfo(source), blocks })
+        }
         return true
       }
       case 'assistant/message': {
@@ -134,11 +239,19 @@ export class ViewBuilder {
         return true
       }
       case 'turn/start':
-        if (!this.running) {
-          this.running = true
-          return true
+        {
+          let changed = false
+          if (!this.running) {
+            this.running = true
+            changed = true
+          }
+          if (this.todos.length > 0) {
+            this.todos = []
+            changed = true
+          }
+          if (changed) return true
+          break
         }
-        break
       case 'turn/end': {
         this.running = false
         const reason = data.reason ?? {}
@@ -150,6 +263,11 @@ export class ViewBuilder {
         }
         return true
       }
+      case 'agent/inbox/spliced':
+        return spliceInbox(this.queues, data)
+      case 'todo/write':
+        this.todos = normalizeTodos(data.todos)
+        return true
       case 'session/title':
         if (typeof data.title === 'string' && data.title !== '') {
           this.title = data.title
@@ -174,6 +292,24 @@ export class ViewBuilder {
 
   messageList() {
     return this.messages.slice().sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+  }
+
+  /** Pending next-turn inputs and human steering messages, ready for the dock. */
+  queueList() {
+    const out = []
+    for (const [target, placement] of [['next-turn', 'queued'], ['next-step', 'steering']]) {
+      for (const message of this.queues[target]) {
+        if (placement === 'steering' && message.source?.kind !== 'user') continue
+        const blocks = normalizeBlocks(message.content)
+        if (!messageHasVisibleContent(blocks)) continue
+        out.push({ id: String(message.id ?? ''), placement, blocks })
+      }
+    }
+    return out
+  }
+
+  todoList() {
+    return this.todos.map(item => ({ ...item }))
   }
 }
 

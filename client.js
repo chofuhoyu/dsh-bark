@@ -537,7 +537,7 @@ window.__ModuleLoader__.load({
 .bark-switch:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px; }
 .bark-switch-thumb { display:block; width:16px; height:16px; border-radius:50%; background:var(--dsw-alias-label-primary-foreground); transition:transform 120ms ease; }
 .bark-switch[aria-checked='true'] .bark-switch-thumb { transform:translateX(16px); }
-.bark-btn { height:32px; padding:0 12px; border:none; border-radius:var(--dsw-radius-md); background:transparent; color:var(--dsw-alias-label-primary); font-family:inherit; font-size:13px; line-height:20px; cursor:pointer; }
+.bark-btn { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; height:32px; padding:0 12px; border:none; border-radius:var(--dsw-radius-md); background:transparent; color:var(--dsw-alias-label-primary); font-family:inherit; font-size:13px; line-height:20px; text-align:center; vertical-align:middle; cursor:pointer; }
 .bark-btn:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); }
 .bark-btn:disabled { opacity:.4; cursor:not-allowed; }
 .bark-btn.danger { color:var(--dsw-alias-state-error-primary); }

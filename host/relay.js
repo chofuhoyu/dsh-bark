@@ -151,6 +151,7 @@ class RelaySession {
 
   applySnapshot(snapshot) {
     this.builder.applyRecords(snapshot.records)
+    this.builder.applyProjections(snapshot.projections)
     const projectedTitle = titleFromProjections(snapshot.projections)
     if (projectedTitle) this.builder.title = projectedTitle
     if (!this.builder.title) this.builder.title = this.bridge.liveTitle(this.sessionId)
@@ -240,6 +241,8 @@ class RelaySession {
       running: this.builder.running,
       streamingText: this.streamingText,
       messages: this.builder.messageList(),
+      queue: this.builder.queueList(),
+      todos: this.builder.todoList(),
       pending: this.bridge.pendingFor(this.sessionId),
       hasMore: this.hasMore,
       oldestSeq: this.oldestSeq,
@@ -824,6 +827,8 @@ export class RelayBridge {
       }
       case 'session.answer':
         return this.submitAnswer(sessionId, String(params.pendingId ?? ''), params.payload ?? {})
+      case 'session.queue.steer':
+        return await this.steerQueued(sessionId, String(params.itemId ?? ''))
       case 'session.message':
         return await this.sendMessage(sessionId, params)
       case 'upload.begin': {
@@ -908,6 +913,8 @@ export class RelayBridge {
     if (this.hasPending(sessionId)) throw Object.assign(new Error('请先处理当前的待确认操作或问题'), { code: 'pending' })
     const text = typeof params.text === 'string' ? params.text : ''
     if (text.length > MAX_MESSAGE_TEXT) throw Object.assign(new Error('消息过长'), { code: 'too_long' })
+    const mode = params.mode === undefined || params.mode === null ? 'queue' : params.mode
+    if (mode !== 'queue' && mode !== 'steer') throw Object.assign(new Error('发送方式无效'), { code: 'bad_mode' })
     const attachments = Array.isArray(params.attachments) ? params.attachments : []
     const content = []
     if (text.trim() !== '') content.push({ type: 'text', text })
@@ -923,12 +930,24 @@ export class RelayBridge {
     const controller = this.ctx.get('sessionController')
     if (!controller || typeof controller.prompt !== 'function') throw Object.assign(new Error('DSH 会话控制器不可用'), { code: 'unavailable' })
     await controller.prompt({
-      requestId: String(params.requestId ?? requestId()), sessionId, mode: 'queue', content,
+      requestId: String(params.requestId ?? requestId()), sessionId, mode, content,
     }, AbortSignal.timeout(60_000))
     for (const [id, entry] of this.uploads.entries()) {
       if (usedUploads.includes(entry)) this.uploads.delete(id)
     }
     return { accepted: true }
+  }
+
+  /** Promote one still-pending queued message into the running turn. */
+  async steerQueued(sessionId, itemId) {
+    if (!sessionId) throw Object.assign(new Error('缺少会话 ID'), { code: 'bad_request' })
+    if (!itemId) throw Object.assign(new Error('缺少排队消息 ID'), { code: 'bad_request' })
+    const controller = this.ctx.get('sessionController')
+    if (!controller || typeof controller.updateQueue !== 'function') {
+      throw Object.assign(new Error('DSH 会话控制器不支持队列操作'), { code: 'unavailable' })
+    }
+    await controller.updateQueue({ sessionId, itemId, action: { kind: 'steer' } })
+    return { ok: true }
   }
 
   async openAttachment(sessionId, attachmentId, kind) {
@@ -943,6 +962,17 @@ export class RelayBridge {
         }
       }
       if (ref) break
+    }
+    if (!ref) {
+      for (const item of session.builder.queueList()) {
+        for (const block of item.blocks ?? []) {
+          if ((block.type === 'image' || block.type === 'file') && block.attachment?.attachmentId === attachmentId) {
+            ref = block.attachment
+            break
+          }
+        }
+        if (ref) break
+      }
     }
     if (!ref) {
       const known = session.knownAttachments.get(attachmentId)

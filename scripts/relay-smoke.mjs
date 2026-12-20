@@ -44,8 +44,69 @@ assert.equal(builder.running, false)
 assert.deepEqual(normalizeBlocks([{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }]), [{ type: 'text', text: 'ab' }])
 assert.deepEqual(streamingFromBaseline({ activeAttempt: { attemptId: 'a', stream: [{ chunk: { type: 'text-delta', text: 'he' } }, { chunk: { type: 'reasoning-delta', text: 'x' } }, { chunk: { type: 'text-delta', text: 'llo' } }] } }), { attemptId: 'a', text: 'hello' })
 
+// Injected context stays distinct from human input, while queue and todo
+// projections drive the live relay docks.
+const rich = new ViewBuilder()
+rich.applyRecords([
+  event(1, 'turn/start', { turn: 1 }),
+  event(2, 'user/message', { role: 'user', source: { kind: 'user', rpcId: 'human' }, content: [{ type: 'text', text: '真实用户消息' }] }),
+  event(3, 'user/message', {
+    role: 'user', source: { kind: 'agent-instructions', form: 'instructions', changes: [{ action: 'set', path: 'AGENTS.md' }] },
+    content: [{ type: 'text', text: '<system-reminder>工作区提示</system-reminder>' }],
+  }),
+  event(4, 'user/message', {
+    role: 'user', source: { kind: 'time-context', form: 'snapshot', sections: [{ name: 'time-context', text: 'now' }] },
+    content: [{ type: 'text', text: '<system-reminder>时间提示</system-reminder>' }],
+  }),
+  event(5, 'todo/write', { todos: [
+    { content: '检查上下文', status: 'completed' },
+    { content: '修复键盘', status: 'in_progress' },
+    { content: '补测试', status: 'pending' },
+  ] }),
+  event(6, 'agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 0, inserted: [
+    { id: 'inbox-1', role: 'user', source: { kind: 'user', rpcId: 'rpc-1' }, content: [{ type: 'text', text: '排队消息' }] },
+  ] }),
+  event(7, 'agent/inbox/spliced', { target: 'next-step', start: 0, removedCount: 0, inserted: [
+    { id: 'inbox-2', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '插队消息' }] },
+    { id: 'ctx', role: 'user', source: { kind: 'runtime-context' }, content: [{ type: 'text', text: '隐藏上下文' }] },
+  ] }),
+])
+const richMessages = rich.messageList()
+assert.deepEqual(richMessages.map(item => item.role), ['user', 'context', 'context'])
+assert.equal(richMessages[0].blocks[0].text, '真实用户消息')
+assert.equal(richMessages[1].context.kind, 'agent-instructions')
+assert.equal(richMessages[1].context.form, 'instructions')
+assert.equal(richMessages[1].context.label, 'AGENTS.md')
+assert.equal(richMessages[2].context.label, 'time-context')
+assert.deepEqual(rich.todoList().map(item => item.status), ['completed', 'in_progress', 'pending'])
+assert.deepEqual(rich.queueList().map(item => [item.id, item.placement]), [['inbox-1', 'queued'], ['inbox-2', 'steering']])
+
+// Opening projections are authoritative over a partial replayed window; a
+// new turn clears todos but keeps pending inbox entries.
+const hydrated = new ViewBuilder()
+hydrated.applyRecords([event(1, 'todo/write', { todos: [{ content: '旧记录', status: 'pending' }] })])
+hydrated.applyProjections({
+  asOfSeq: 10,
+  values: {
+    todos: [{ content: '投影任务', status: 'pending' }],
+    inbox: { 'next-turn': [{ id: 'from-proj', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '投影队列' }] }], 'next-step': [] },
+  },
+})
+assert.deepEqual(hydrated.todoList(), [{ content: '投影任务', status: 'pending' }])
+assert.deepEqual(hydrated.queueList().map(item => item.id), ['from-proj'])
+hydrated.applyEvent({ type: 'turn/start', seq: 11, time: 11, data: { turn: 2 } })
+assert.deepEqual(hydrated.todoList(), [])
+assert.deepEqual(hydrated.queueList().map(item => item.id), ['from-proj'])
+hydrated.applyEvent({ type: 'agent/inbox/spliced', seq: 12, time: 12, data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] } })
+assert.deepEqual(hydrated.queueList(), [])
+
 // Pending answer validation mirrors the native DSH skip result `{ selected: [] }`.
 const credentials = new Map()
+const controllerCalls = []
+const controllerStub = {
+  async prompt(request) { controllerCalls.push({ kind: 'prompt', request }) ; return { accepted: true } },
+  async updateQueue(request) { controllerCalls.push({ kind: 'updateQueue', request }); return { accepted: true } },
+}
 const ctx = {
   logger: { info() {}, warn() {} },
   get(name) {
@@ -56,6 +117,7 @@ const ctx = {
         async unset(ref) { credentials.delete(ref) },
       }
     }
+    if (name === 'sessionController') return controllerStub
     return undefined
   },
   fiber: undefined,
@@ -73,6 +135,16 @@ assert.throws(() => relay.submitAnswer('s1', 'missing', { outcome: 'allowed-once
 relay.submitAnswer('s1', approval.id, { outcome: 'allowed-once' })
 assert.equal(await approval.promise, 'allowed-once')
 assert.equal(relay.hasPending('s1'), false)
+
+// Message delivery passes the selected mode through, and queued-item steering
+// uses DSH's own updateQueue action.
+await relay.sendMessage('s1', { text: '默认排队', requestId: 'req-queue' })
+assert.equal(controllerCalls.at(-1).request.mode, 'queue')
+await relay.sendMessage('s1', { text: '立即插队', requestId: 'req-steer', mode: 'steer' })
+assert.equal(controllerCalls.at(-1).request.mode, 'steer')
+await assert.rejects(() => relay.sendMessage('s1', { text: 'x', requestId: 'req-bad', mode: 'interrupt' }), /发送方式无效/)
+await relay.handleServerRequest('session.queue.steer', { sessionId: 's1', itemId: 'inbox-1' })
+assert.deepEqual(controllerCalls.at(-1), { kind: 'updateQueue', request: { sessionId: 's1', itemId: 'inbox-1', action: { kind: 'steer' } } })
 
 const question = relay.beginQuestion('s1', {
   questions: [
@@ -118,6 +190,56 @@ const localQuestion = deferred()
 const observedQuestion = runtime.onQuestion({ agent: { session: { id: 'race' } }, questions: [{ id: 'q', question: '?' }], wait: { callId: 'q-call' } }, () => localQuestion.promise)
 localQuestion.resolve({ answers: [{ id: 'q', selected: ['local'] }] })
 assert.deepEqual(await observedQuestion, { answers: [{ id: 'q', selected: ['local'] }] })
+
+// A remote answer withdraws the downstream (DSH Web) answerer through a
+// private signal, without aborting the tool/turn's original signal.
+const originalApproval = new AbortController()
+const downstreamApproval = deferred()
+let downstreamApprovalSignal
+let downstreamAborted = false
+const signalRequest = { agent: { session: { id: 'race' } }, callId: 'remote-signal', toolName: 'bash', reason: 'x', signal: originalApproval.signal }
+const observedRemoteSignal = runtime.onApproval(signalRequest, () => {
+  downstreamApprovalSignal = signalRequest.signal
+  downstreamApprovalSignal.addEventListener('abort', () => { downstreamAborted = true }, { once: true })
+  return downstreamApproval.promise
+})
+assert.notEqual(downstreamApprovalSignal, originalApproval.signal)
+bridgeStub.pending.get('a-remote-signal').resolve('allowed-once')
+assert.equal(await observedRemoteSignal, 'allowed-once')
+assert.equal(downstreamAborted, true)
+assert.equal(originalApproval.signal.aborted, false)
+assert.equal(signalRequest.signal, originalApproval.signal)
+downstreamApproval.reject(new Error('withdrawn locally for test cleanup'))
+
+// When the local answer wins, the browser-side remote request is withdrawn
+// too and the original signal is restored untouched.
+const originalQuestion = new AbortController()
+const localAnswer = deferred()
+let localQuestionSignal
+const localSignalRequest = {
+  agent: { session: { id: 'race' } }, signal: originalQuestion.signal,
+  questions: [{ id: 'q', question: '?' }], wait: { callId: 'local-signal' },
+}
+const observedLocalSignal = runtime.onQuestion(localSignalRequest, () => {
+  localQuestionSignal = localSignalRequest.signal
+  return localAnswer.promise
+})
+assert.notEqual(localQuestionSignal, originalQuestion.signal)
+localAnswer.resolve({ answers: [{ id: 'q', selected: ['local'] }] })
+assert.deepEqual(await observedLocalSignal, { answers: [{ id: 'q', selected: ['local'] }] })
+assert.equal(localQuestionSignal.aborted, true)
+assert.equal(originalQuestion.signal.aborted, false)
+assert.equal(localSignalRequest.signal, originalQuestion.signal)
+
+// Original cancellation still reaches the downstream answerer.
+const cancellation = new AbortController()
+const cancellationRequest = { agent: { session: { id: 'race' } }, callId: 'cancel-signal', toolName: 'bash', reason: 'x', signal: cancellation.signal }
+const observedCancellation = runtime.onApproval(cancellationRequest, () => new Promise((_, reject) => {
+  cancellationRequest.signal.addEventListener('abort', () => reject(new Error('downstream withdrawn')), { once: true })
+}))
+cancellation.abort(new Error('turn stopped'))
+await assert.rejects(observedCancellation, /downstream withdrawn/)
+assert.equal(cancellationRequest.signal, cancellation.signal)
 
 // Link selection keeps a cached stable URL while offline, and test links point
 // at the relay status page only when relay pairing is enabled.

@@ -69,6 +69,11 @@ export const DEFAULT_CONFIG = Object.freeze({
   isArchive: true,
   dedupeWindowMs: 3000,
   maxPerMinute: 12,
+  relayUrl: 'https://bark.ryohai.fun',
+  relayEnabled: false,
+  relayLabel: '',
+  /** Random namespace for this profile's relay credentials; never a secret. */
+  relaySlot: '',
   /**
    * Fallback device key for profiles that compose no credential store. It is
    * never returned by the settings routes; only its presence is exposed.
@@ -226,6 +231,18 @@ export function resolveConfig(raw, { strict = false } = {}) {
   config.isArchive = bool('isArchive', input.isArchive, DEFAULT_CONFIG.isArchive)
   config.dedupeWindowMs = integer('dedupeWindowMs', input.dedupeWindowMs, DEFAULT_CONFIG.dedupeWindowMs, LIMITS.dedupeWindowMs)
   config.maxPerMinute = integer('maxPerMinute', input.maxPerMinute, DEFAULT_CONFIG.maxPerMinute, LIMITS.maxPerMinute)
+  if (input.relayUrl === undefined) config.relayUrl = DEFAULT_CONFIG.relayUrl
+  else {
+    const relay = normalizeServer(input.relayUrl)
+    if ('url' in relay) config.relayUrl = relay.url
+    else {
+      reject('relayUrl', relay.error)
+      config.relayUrl = DEFAULT_CONFIG.relayUrl
+    }
+  }
+  config.relayEnabled = bool('relayEnabled', input.relayEnabled, DEFAULT_CONFIG.relayEnabled)
+  config.relayLabel = text('relayLabel', input.relayLabel, DEFAULT_CONFIG.relayLabel, 120)
+  config.relaySlot = text('relaySlot', input.relaySlot, DEFAULT_CONFIG.relaySlot, 64)
   // Internal fallback secret: read from the patch, never accepted from the page.
   config.deviceKey = typeof input.deviceKey === 'string' && input.deviceKey.length <= 512
     ? input.deviceKey.trim()
@@ -240,7 +257,7 @@ export function resolveConfig(raw, { strict = false } = {}) {
  * @returns {object} the public fields only.
  */
 export function publicConfig(config) {
-  const { deviceKey: _deviceKey, ...rest } = config
+  const { deviceKey: _deviceKey, relaySlot: _relaySlot, ...rest } = config
   return rest
 }
 

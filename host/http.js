@@ -102,7 +102,7 @@ function schedulePersist(ctx, config) {
  * @param {import('./runtime.js').BarkReminderRuntime} runtime - active runtime.
  * @returns {Array<object>} Connection fetch routes.
  */
-export function createRoutes(ctx, runtime) {
+export function createRoutes(ctx, runtime, relay) {
   /** Read the settings document the page edits. */
   const readConfig = async () => json({
     ok: true,
@@ -122,6 +122,11 @@ export function createRoutes(ctx, runtime) {
     const incoming = { ...(body.value?.config ?? {}) }
     // The fallback device key is written only through the dedicated key route.
     Reflect.deleteProperty(incoming, 'deviceKey')
+    // The relay controls these fields through its own pairing routes. Preserve
+    // them when a settings form that only knows the push fields is saved.
+    for (const field of ['relayUrl', 'relayEnabled', 'relayLabel', 'relaySlot']) {
+      if (!Object.hasOwn(incoming, field)) incoming[field] = runtime.config[field]
+    }
     const { config, errors } = resolveConfig(incoming, { strict: true })
     if (errors.length > 0) return json({ code: 'invalid-config', errors }, 422)
     runtime.applyConfig(config)
@@ -182,6 +187,66 @@ export function createRoutes(ctx, runtime) {
     return json({ ok: true, ...runtime.preview(draft) })
   }
 
+  const relayError = (error, fallbackStatus = 400) => {
+    const code = typeof error?.code === 'string' ? error.code : 'relay-error'
+    const status = code === 'offline' ? 503 : code === 'unauthorized' || code === 'revoked' ? 403 : fallbackStatus
+    return json({ code, message: error instanceof Error ? error.message : String(error) }, status)
+  }
+
+  const relayStatus = async () => json({
+    ok: true,
+    status: relay === undefined ? { state: 'unpaired', connected: false } : await relay.status(),
+  })
+
+  const relayPair = async (request) => {
+    if (relay === undefined) return json({ code: 'unavailable', message: 'relay bridge is unavailable' }, 503)
+    const body = await readJson(request)
+    if (!body.ok) return body.response
+    try {
+      const status = await relay.pair(body.value?.code, body.value?.label, body.value?.relayUrl ?? runtime.config.relayUrl)
+      return json({ ok: true, status })
+    } catch (error) {
+      ctx.logger.warn(`bark-reminder: relay pairing failed: ${error instanceof Error ? error.message : String(error)}`)
+      return relayError(error)
+    }
+  }
+
+  const relayUnpair = async () => {
+    if (relay === undefined) return json({ code: 'unavailable', message: 'relay bridge is unavailable' }, 503)
+    return json({ ok: true, status: await relay.unpair() })
+  }
+
+  const relayReconnect = async () => {
+    if (relay === undefined) return json({ code: 'unavailable', message: 'relay bridge is unavailable' }, 503)
+    return json({ ok: true, status: await relay.reconnect() })
+  }
+
+  const relaySessionLink = async (request) => {
+    if (relay === undefined) return json({ code: 'unavailable', message: 'relay bridge is unavailable' }, 503)
+    const sessionId = new URL(request.url, 'http://local').searchParams.get('sessionId') ?? ''
+    if (sessionId === '' || sessionId.length > 256) return json({ code: 'bad-request', message: 'sessionId is required' }, 400)
+    try {
+      const link = await relay.ensureLink(sessionId)
+      return json({ ok: true, ...link })
+    } catch (error) {
+      return relayError(error)
+    }
+  }
+
+  const relaySessionReset = async (request) => {
+    if (relay === undefined) return json({ code: 'unavailable', message: 'relay bridge is unavailable' }, 503)
+    const body = await readJson(request)
+    if (!body.ok) return body.response
+    const sessionId = typeof body.value?.sessionId === 'string' ? body.value.sessionId : ''
+    if (sessionId === '' || sessionId.length > 256) return json({ code: 'bad-request', message: 'sessionId is required' }, 400)
+    try {
+      const link = await relay.resetLink(sessionId)
+      return json({ ok: true, ...link })
+    } catch (error) {
+      return relayError(error)
+    }
+  }
+
   return [
     {
       path: `${ROUTE_PREFIX}/config`,
@@ -206,6 +271,42 @@ export function createRoutes(ctx, runtime) {
       methods: ['POST'],
       requestBody: 'buffered',
       fetch: request => guard(() => preview(request)),
+    },
+    {
+      path: `${ROUTE_PREFIX}/relay/status`,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: () => guard(() => relayStatus()),
+    },
+    {
+      path: `${ROUTE_PREFIX}/relay/pair`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: request => guard(() => relayPair(request)),
+    },
+    {
+      path: `${ROUTE_PREFIX}/relay/unpair`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: () => guard(() => relayUnpair()),
+    },
+    {
+      path: `${ROUTE_PREFIX}/relay/reconnect`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: () => guard(() => relayReconnect()),
+    },
+    {
+      path: `${ROUTE_PREFIX}/relay/session-link`,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      fetch: request => guard(() => relaySessionLink(request)),
+    },
+    {
+      path: `${ROUTE_PREFIX}/relay/session-link/reset`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: request => guard(() => relaySessionReset(request)),
     },
   ]
 }

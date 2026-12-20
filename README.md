@@ -25,6 +25,24 @@ dsh plugin --profile web add github:chofuhoyu/dsh-bark-reminder
 
 推送依赖 Bark App 的设备密钥；安装后打开「设置 → Bark 提醒」填写，未填写时提醒会被跳过。
 
+## 交互式中继
+
+插件可以连接独立部署的 [dsh-bark-reminder-relay](https://github.com/chofuhoyu/dsh-bark-reminder-relay)。配对后，每条实际会话提醒的点击地址都是该会话的固定链接：
+
+```text
+https://bark.ryohai.fun/relay/<会话令牌>
+```
+
+打开链接可查看实时会话历史、处理审批与带选项的提问（包括 DSH 原生跳过），并继续发送文字、图片和文件。只要对应 DSH 插件在线，链接在 DSH 或中继重启后仍保持有效；拿到链接的人都能访问和操作该会话。
+
+1. 在管理后台 `https://bark.ryohai.fun/` 生成一次性「连接密钥」并填写实例名称。
+2. 在 DSH「设置 → Bark 提醒 → 中继连接」中填写中继地址、实例名和连接密钥，点击「配对并连接」。
+3. 插件在本机生成 Ed25519 私钥并存入 DSH 凭据库，中继只登记公钥和唯一实例 ID。每个 DSH profile 都是独立实例。
+4. 每个会话的侧边「会话面板」会显示 DSH Relay 区块：连接状态、该会话 URL、复制、打开和重置链接。
+5. 重置链接会让旧链接和旧页面立即失效；之后的通知使用新链接。也可以在管理后台重置或停用链接。
+
+配对信息与链接元数据随 profile 重启保留；缺少 DSH 凭据服务时无法配对，私钥不会退回明文配置。中继不可用不会阻止 Bark 提醒发送。
+
 本地开发时可以把 `github:chofuhoyu/dsh-bark-reminder` 换成仓库目录的绝对路径。
 
 ## 提醒场景
@@ -165,6 +183,12 @@ Host 通过 Connection 注册认证路由（仅本机 owner peer 可访问）：
 | POST | `/api/bark-reminder/key` | 写入或清除设备密钥 |
 | POST | `/api/bark-reminder/test` | 发送测试通知 |
 | POST | `/api/bark-reminder/preview` | 渲染模板预览 |
+| GET | `/api/bark-reminder/relay/status` | 中继连接与实例状态 |
+| POST | `/api/bark-reminder/relay/pair` | 用一次性连接密钥配对并连接中继 |
+| POST | `/api/bark-reminder/relay/unpair` | 解除配对并清除本机实例凭据 |
+| POST | `/api/bark-reminder/relay/reconnect` | 重新连接中继 |
+| GET | `/api/bark-reminder/relay/session-link?sessionId=…` | 获取当前会话由中继下发的固定链接 |
+| POST | `/api/bark-reminder/relay/session-link/reset` | 重置当前会话链接 |
 
 ## 开发与检查
 
@@ -175,6 +199,7 @@ Host 通过 Connection 注册认证路由（仅本机 owner peer 可访问）：
 ```sh
 node scripts/check-client.mjs   # 解析 client.js，校验两种语言的关键字、变量的说明与示例、注册数量
 node scripts/smoke.mjs          # 在模拟服务下运行审批/提问/一轮结束/错误/路由的端到端逻辑
+node scripts/relay-smoke.mjs    # 检验中继视图归一化、审批/提问远端响应、跳过与链接选择
 node --check index.js           # 逐个检查其余文件的语法
 ```
 

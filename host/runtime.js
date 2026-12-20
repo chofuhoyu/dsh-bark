@@ -85,6 +85,7 @@ export class BarkReminderRuntime {
     this.last = null
     this.lastRateWarningAt = 0
     this.disposers = []
+    this.relay = undefined
   }
 
   /** Subscribe to the events the reminder is built from. */
@@ -125,7 +126,33 @@ export class BarkReminderRuntime {
   /** Replace the effective configuration without restarting the runtime. */
   applyConfig(config) {
     // The fallback device key belongs to the stored row, not to a page form.
-    this.config = { ...config, deviceKey: this.config.deviceKey ?? '' }
+    this.config = {
+      ...config,
+      deviceKey: this.config.deviceKey ?? '',
+      relaySlot: config.relaySlot || this.config.relaySlot || '',
+    }
+  }
+
+  /** Attach the optional relay bridge; notifications then prefer its session links. */
+  setRelayBridge(relay) {
+    this.relay = relay
+  }
+
+  /** Persist relay pairing and link-related internal configuration through the profile editor. */
+  persistConfig() {
+    const entry = this.ctx.fiber?.entry
+    const editor = this.ctx.get('configEditor')
+    if (entry === undefined || editor === undefined) {
+      this.ctx.logger.warn('bark-reminder: no config editor in this profile; relay pairing applies until restart only')
+      return
+    }
+    const config = { ...this.config }
+    const timer = setTimeout(() => {
+      editor.edit(entry, current => ({ ...current, ...config })).catch((error) => {
+        this.ctx.logger.warn(`bark-reminder: could not save relay settings: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    }, 40)
+    timer.unref?.()
   }
 
   /** Runtime counters and recent deliveries for the settings page. */
@@ -275,15 +302,38 @@ export class BarkReminderRuntime {
     } catch (error) {
       this.ctx.logger.warn(`bark-reminder: approval reminder failed: ${errorMessage(error)}`)
     }
+    let claim
+    try {
+      claim = this.relay?.beginApproval(sessionId, request)
+    } catch (error) {
+      this.ctx.logger.warn(`bark-reminder: could not expose approval to relay: ${errorMessage(error)}`)
+    }
     let result
     try {
       result = next()
     } catch (error) {
+      if (claim !== undefined) this.relay?.withdrawPending(sessionId, claim.id)
       settle()
       throw error
     }
-    result.then(settle, settle)
-    return result
+    if (claim === undefined) {
+      result.then(settle, settle)
+      return result
+    }
+    const local = Promise.resolve(result).then(
+      outcome => ({ source: 'local', outcome }),
+      error => ({ source: 'local', error }),
+    )
+    const remote = claim.promise.then(
+      outcome => ({ source: 'remote', outcome }),
+      error => ({ source: 'remote', error }),
+    )
+    return Promise.race([local, remote]).then((chosen) => {
+      this.relay?.withdrawPending(sessionId, claim.id)
+      settle()
+      if ('error' in chosen) throw chosen.error
+      return chosen.outcome
+    })
   }
 
   /** Observe one structured question without claiming it. */
@@ -302,15 +352,38 @@ export class BarkReminderRuntime {
     } catch (error) {
       this.ctx.logger.warn(`bark-reminder: question reminder failed: ${errorMessage(error)}`)
     }
+    let claim
+    try {
+      claim = this.relay?.beginQuestion(sessionId, request)
+    } catch (error) {
+      this.ctx.logger.warn(`bark-reminder: could not expose question to relay: ${errorMessage(error)}`)
+    }
     let result
     try {
       result = next()
     } catch (error) {
+      if (claim !== undefined) this.relay?.withdrawPending(sessionId, claim.id)
       settle()
       throw error
     }
-    result.then(settle, settle)
-    return result
+    if (claim === undefined) {
+      result.then(settle, settle)
+      return result
+    }
+    const local = Promise.resolve(result).then(
+      outcome => ({ source: 'local', outcome }),
+      error => ({ source: 'local', error }),
+    )
+    const remote = claim.promise.then(
+      outcome => ({ source: 'remote', outcome }),
+      error => ({ source: 'remote', error }),
+    )
+    return Promise.race([local, remote]).then((chosen) => {
+      this.relay?.withdrawPending(sessionId, claim.id)
+      settle()
+      if ('error' in chosen) throw chosen.error
+      return chosen.outcome
+    })
   }
 
   /** Start or cancel the finished-session timer with the agent's running state. */
@@ -493,7 +566,16 @@ export class BarkReminderRuntime {
    * @returns {Promise<{ ok: boolean, error?: string }>} delivery outcome.
    */
   async deliver(kind, text, vars, key) {
-    const url = this.renderTapUrl(vars)
+    let url
+    try {
+      if (kind === 'test') url = this.relay?.testUrl()
+      else if (typeof vars.sessionId === 'string' && vars.sessionId !== '') {
+        url = await this.relay?.linkForNotification(vars.sessionId)
+      }
+    } catch (error) {
+      this.ctx.logger.warn(`bark-reminder: could not obtain relay link: ${errorMessage(error)}`)
+    }
+    if (typeof url !== 'string' || url === '') url = this.renderTapUrl(vars)
     const result = await sendBark({
       server: this.config.server,
       deviceKey: key,

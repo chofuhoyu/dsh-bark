@@ -1,0 +1,853 @@
+/**
+ * DSH-side relay bridge: enrolls this profile as a unique instance, keeps an
+ * outbound authenticated WebSocket to the relay, exposes session links to the
+ * notification runtime, and translates relay actions into DSH service calls.
+ */
+
+import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { basename } from 'node:path'
+import { ViewBuilder, titleFromProjections, streamingFromBaseline } from './relay-view.js'
+
+const PROTOCOL = 1
+const RECONNECT_DELAYS = [800, 1500, 3000, 5000, 10_000, 20_000]
+const MAX_MESSAGE_TEXT = 100_000
+const MAX_PENDING_QUESTIONS = 30
+
+function slotName() {
+  return randomBytes(6).toString('hex').toUpperCase()
+}
+
+function normalizeRelayUrl(value) {
+  let url
+  try { url = new URL(String(value ?? '').trim()) } catch { throw Object.assign(new Error('中继地址不是有效的 URL'), { code: 'bad_url' }) }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw Object.assign(new Error('中继地址只支持 https 或 http'), { code: 'bad_url' })
+  if (url.search || url.hash) throw Object.assign(new Error('中继地址不能包含查询串或片段'), { code: 'bad_url' })
+  return url.toString().replace(/\/+$/, '')
+}
+
+function wsUrlFor(base) {
+  const url = new URL(base)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/relay/_plugin/ws`
+  return url.toString()
+}
+
+function keyRefs(slot) {
+  return {
+    privateKey: `BARK_RELAY_${slot}_PRIVATE_KEY`,
+    instanceId: `BARK_RELAY_${slot}_INSTANCE_ID`,
+  }
+}
+
+function pluginVersion() {
+  try {
+    const file = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    return typeof file.version === 'string' ? file.version : ''
+  } catch { return '' }
+}
+
+function errorOf(error) {
+  return { code: error?.code ?? 'error', message: error instanceof Error ? error.message : String(error) }
+}
+
+function requestId() {
+  return randomUUID()
+}
+
+function cleanPublicQuestions(questions) {
+  return questions.slice(0, MAX_PENDING_QUESTIONS).map((question) => ({
+    id: String(question.id),
+    question: String(question.question ?? ''),
+    ...(typeof question.detail === 'string' && question.detail !== '' ? { detail: question.detail } : {}),
+    ...(typeof question.header === 'string' && question.header !== '' ? { header: question.header } : {}),
+    ...(Array.isArray(question.options) && question.options.length > 0
+      ? { options: question.options.map(option => ({ label: String(option.label ?? ''), ...(typeof option.description === 'string' && option.description ? { description: option.description } : {}) })) }
+      : {}),
+    ...(question.multiSelect === true ? { multiSelect: true } : {}),
+    ...(question.intent && typeof question.intent === 'object' ? { intent: question.intent } : {}),
+  }))
+}
+
+function validateAnswers(questions, answers) {
+  if (!Array.isArray(answers)) throw Object.assign(new Error('回答格式不正确'), { code: 'bad_answer' })
+  const byId = new Map(questions.map(question => [String(question.id), question]))
+  const seen = new Set()
+  const normalized = []
+  for (const answer of answers) {
+    if (!answer || typeof answer !== 'object') throw Object.assign(new Error('回答项格式不正确'), { code: 'bad_answer' })
+    const id = String(answer.id ?? '')
+    const question = byId.get(id)
+    if (!question || seen.has(id)) throw Object.assign(new Error('回答的问题不存在或重复'), { code: 'bad_answer' })
+    seen.add(id)
+    if (!Array.isArray(answer.selected) || answer.selected.some(value => typeof value !== 'string')) {
+      throw Object.assign(new Error('选项格式不正确'), { code: 'bad_answer' })
+    }
+    let selected = answer.selected.slice()
+    if (question.multiSelect !== true && selected.length > 1) {
+      throw Object.assign(new Error('单选题只能选择一个选项'), { code: 'bad_answer' })
+    }
+    if (Array.isArray(question.options) && question.options.length > 0) {
+      const valid = new Set(question.options.map(option => String(option.label)))
+      if (selected.some(label => !valid.has(label))) throw Object.assign(new Error('所选选项不存在'), { code: 'bad_answer' })
+    } else {
+      selected = []
+    }
+    const custom = typeof answer.custom === 'string' ? answer.custom.trim() : ''
+    if (question.multiSelect !== true && custom !== '') selected = []
+    normalized.push({ id, selected, ...(custom === '' ? {} : { custom: custom.slice(0, 8000) }) })
+  }
+  if (seen.size !== byId.size) throw Object.assign(new Error('请回答所有问题，或明确跳过'), { code: 'bad_answer' })
+  return { answers: normalized }
+}
+
+class RelaySession {
+  constructor(bridge, sessionId) {
+    this.bridge = bridge
+    this.ctx = bridge.ctx
+    this.sessionId = sessionId
+    this.builder = new ViewBuilder()
+    this.revision = 0
+    this.streamingText = ''
+    this.streamingAttemptId = ''
+    this.oldestSeq = null
+    this.hasMore = false
+    this.started = false
+    this.disposed = false
+    this.abort = new AbortController()
+    this.iterator = undefined
+    this.startPromise = undefined
+    this.streamTimer = undefined
+    this.lastSeq = -1
+  }
+
+  async start() {
+    if (this.disposed) throw Object.assign(new Error('会话订阅已经关闭'), { code: 'disposed' })
+    if (this.started) return
+    if (this.startPromise) return this.startPromise
+    this.startPromise = (async () => {
+      const controller = this.ctx.get('sessionController')
+      if (!controller || typeof controller.follow !== 'function') throw Object.assign(new Error('DSH 当前没有可用的会话控制器'), { code: 'unavailable' })
+      const stream = controller.follow({
+        address: { kind: 'session', sessionId: this.sessionId },
+        activate: true, assistantStream: true, maxMessages: 200,
+      }, this.abort.signal)
+      this.iterator = stream[Symbol.asyncIterator]()
+      const first = await this.iterator.next()
+      if (first.done) throw Object.assign(new Error('会话不存在或无法读取'), { code: 'not_found' })
+      const snapshot = first.value
+      this.applySnapshot(snapshot)
+      this.started = true
+      this.pushView()
+      void this.consume()
+    })()
+    try { await this.startPromise } catch (error) { this.startPromise = undefined; this.disposed = true; throw error }
+  }
+
+  applySnapshot(snapshot) {
+    this.builder.applyRecords(snapshot.records)
+    const projectedTitle = titleFromProjections(snapshot.projections)
+    if (projectedTitle) this.builder.title = projectedTitle
+    if (!this.builder.title) this.builder.title = this.bridge.liveTitle(this.sessionId)
+    this.oldestSeq = Array.isArray(snapshot.records) && snapshot.records.length > 0 ? snapshot.records[0]?.event?.seq ?? snapshot.records[0]?.seq ?? null : null
+    this.hasMore = snapshot.hasMore === true
+    const stream = streamingFromBaseline(snapshot.assistantStream)
+    if (stream) {
+      this.streamingAttemptId = stream.attemptId
+      this.streamingText = stream.text
+      if (this.streamingText) this.builder.running = true
+    }
+  }
+
+  async consume() {
+    try {
+      while (!this.disposed) {
+        const next = await this.iterator.next()
+        if (next.done) break
+        const frame = next.value
+        if (frame?.type === 'event' && frame.event) {
+          if (this.builder.applyEvent(frame.event)) {
+            if (frame.event.type === 'assistant/message' || frame.event.type === 'turn/end' || frame.event.type === 'session/title') this.clearStreaming()
+            this.revision += 1
+            this.pushView()
+          }
+        } else if (frame?.type === 'assistant-stream' && frame.frame) {
+          this.handleAssistantFrame(frame.frame)
+        }
+      }
+    } catch (error) {
+      if (!this.disposed && !this.abort.signal.aborted) {
+        this.bridge.ctx.logger.warn(`bark-reminder: relay session stream failed: ${error instanceof Error ? error.message : String(error)}`)
+        this.bridge.notify('session.history_error', { sessionId: this.sessionId, message: '会话实时连接已中断' })
+      }
+    }
+  }
+
+  handleAssistantFrame(frame) {
+    if (frame.type === 'start') {
+      this.streamingAttemptId = String(frame.attemptId ?? '')
+      this.streamingText = ''
+      this.scheduleStreaming()
+    } else if (frame.type === 'chunk') {
+      if (frame.attemptId !== undefined && this.streamingAttemptId && String(frame.attemptId) !== this.streamingAttemptId) return
+      const chunk = frame.chunk
+      if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') {
+        this.streamingText += chunk.text
+        if (this.streamingText.length > MAX_MESSAGE_TEXT) this.streamingText = this.streamingText.slice(-MAX_MESSAGE_TEXT)
+        this.builder.running = true
+        this.scheduleStreaming()
+      }
+    } else if (frame.type === 'end') {
+      this.scheduleStreaming()
+    }
+  }
+
+  scheduleStreaming() {
+    if (this.streamTimer || this.disposed) return
+    this.streamTimer = setTimeout(() => {
+      this.streamTimer = undefined
+      if (!this.disposed) this.bridge.notify('session.streaming', {
+        sessionId: this.sessionId,
+        streaming: this.streamingText === '' ? null : { attemptId: this.streamingAttemptId, text: this.streamingText },
+      })
+    }, 55)
+    this.streamTimer.unref?.()
+  }
+
+  clearStreaming() {
+    this.streamingText = ''
+    this.streamingAttemptId = ''
+    if (this.streamTimer) { clearTimeout(this.streamTimer); this.streamTimer = undefined }
+    this.bridge.notify('session.streaming', { sessionId: this.sessionId, streaming: null })
+  }
+
+  view() {
+    return {
+      sessionId: this.sessionId,
+      title: this.builder.title || 'DSH 会话',
+      revision: this.revision,
+      running: this.builder.running,
+      streamingText: this.streamingText,
+      messages: this.builder.messageList(),
+      pending: this.bridge.pendingFor(this.sessionId),
+      hasMore: this.hasMore,
+      oldestSeq: this.oldestSeq,
+    }
+  }
+
+  pushView() {
+    if (this.disposed) return
+    this.bridge.notify('session.view', { sessionId: this.sessionId, view: this.view() })
+  }
+
+  async history(beforeSeq, limit = 60) {
+    const controller = this.ctx.get('sessionController')
+    if (!controller || typeof controller.events !== 'function') throw Object.assign(new Error('DSH 当前无法读取历史'), { code: 'unavailable' })
+    const request = { address: { kind: 'session', sessionId: this.sessionId }, maxMessages: Math.max(1, Math.min(200, Number(limit) || 60)) }
+    if (Number.isSafeInteger(Number(beforeSeq)) && Number(beforeSeq) >= 0) request.beforeSeq = Number(beforeSeq)
+    const page = await controller.events(request, AbortSignal.timeout(30_000))
+    const builder = new ViewBuilder()
+    builder.title = this.builder.title
+    builder.applyRecords(page.records)
+    const messages = builder.messageList()
+    return {
+      messages,
+      hasMore: page.hasMore === true,
+      oldestSeq: messages[0]?.seq ?? (Number.isSafeInteger(Number(beforeSeq)) ? Number(beforeSeq) : null),
+    }
+  }
+
+  dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    if (this.streamTimer) clearTimeout(this.streamTimer)
+    this.abort.abort()
+    try { this.iterator?.return?.().catch(() => {}) } catch {}
+  }
+}
+
+export class RelayBridge {
+  constructor(ctx, runtime, options = {}) {
+    this.ctx = ctx
+    this.runtime = runtime
+    this.fetchImpl = options.fetch ?? globalThis.fetch
+    this.WebSocketImpl = options.WebSocket ?? globalThis.WebSocket
+    this.version = pluginVersion()
+    this.sessions = new Map()
+    this.pending = new Map()
+    this.joint = new Map()
+    this.linkCache = new Map()
+    this.uploads = new Map()
+    this.serverRequests = new Map()
+    this.ws = null
+    this.stopped = false
+    this.reconnectAttempt = 0
+    this.reconnectTimer = undefined
+    this.identityRetryTimer = undefined
+    this.state = 'unpaired'
+    this.lastConnectedAt = null
+    this.lastError = null
+    this.configuredInstanceId = ''
+    this.configuredLabel = ''
+  }
+
+  async install() {
+    await this.loadIdentity()
+    if (this.runtime.config.relayEnabled && this.configuredInstanceId) this.connect()
+    else if (this.runtime.config.relayEnabled) this.scheduleIdentityRetry()
+  }
+
+  dispose() {
+    this.stopped = true
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
+    if (this.identityRetryTimer) clearTimeout(this.identityRetryTimer)
+    this.closeSocket('disposed')
+    for (const session of this.sessions.values()) session.dispose()
+    this.sessions.clear()
+    for (const waiter of this.serverRequests.values()) { clearTimeout(waiter.timer); waiter.reject(Object.assign(new Error('中继已关闭'), { code: 'offline' })) }
+    this.serverRequests.clear()
+    this.uploads.clear()
+    this.joint.clear()
+  }
+
+  get credentials() { return this.ctx.get('credentials') }
+
+  async loadIdentity() {
+    const config = this.runtime.config
+    this.configuredLabel = config.relayLabel || config.relaySlot || ''
+    if (!config.relayEnabled || !config.relaySlot) {
+      this.state = 'unpaired'
+      this.configuredInstanceId = ''
+      return
+    }
+    const refs = keyRefs(config.relaySlot)
+    const creds = this.credentials
+    if (!creds) {
+      // During profile startup the credentials service may be composed a tick
+      // after this plugin. Keep retrying instead of permanently failing.
+      this.state = 'reconnecting'
+      this.lastError = null
+      this.scheduleIdentityRetry()
+      return
+    }
+    try {
+      const [key, instance] = await Promise.all([creds.resolve(refs.privateKey), creds.resolve(refs.instanceId)])
+      if (typeof key?.value === 'string' && key.value !== '' && typeof instance?.value === 'string' && instance.value !== '') {
+        this.configuredInstanceId = instance.value
+        this.lastError = null
+      } else {
+        this.state = 'unpaired'
+        this.configuredInstanceId = ''
+      }
+    } catch (error) {
+      this.state = 'error'
+      this.lastError = `无法读取中继身份：${error instanceof Error ? error.message : String(error)}`
+    }
+  }
+
+  scheduleIdentityRetry() {
+    if (this.stopped || this.identityRetryTimer) return
+    this.identityRetryTimer = setTimeout(() => {
+      this.identityRetryTimer = undefined
+      if (this.stopped || !this.runtime.config.relayEnabled) return
+      if (!this.credentials) { this.scheduleIdentityRetry(); return }
+      void this.loadIdentity().then(() => {
+        if (this.configuredInstanceId && !this.ws) this.connect()
+        else if (!this.configuredInstanceId && this.runtime.config.relayEnabled) this.scheduleIdentityRetry()
+      }).catch(() => this.scheduleIdentityRetry())
+    }, 400)
+    this.identityRetryTimer.unref?.()
+  }
+
+  async status() {
+    return {
+      state: this.stopped ? 'disposed' : this.state,
+      connected: this.state === 'connected',
+      relayUrl: this.runtime.config.relayUrl,
+      label: this.runtime.config.relayLabel || '',
+      instanceId: this.configuredInstanceId || '',
+      lastConnectedAt: this.lastConnectedAt,
+      lastError: this.lastError,
+      publicRelayUrl: this.runtime.config.relayUrl,
+    }
+  }
+
+  emit() {
+    // Status is polled by the native DSH UI; nothing else is needed here.
+  }
+
+  async pair(code, label, relayUrl) {
+    const normalizedCode = String(code ?? '').trim()
+    const cleanLabel = String(label ?? '').trim().slice(0, 120)
+    if (!normalizedCode) throw Object.assign(new Error('请输入管理员生成的连接密钥'), { code: 'bad_code' })
+    if (!cleanLabel) throw Object.assign(new Error('请填写实例名称'), { code: 'bad_label' })
+    const url = normalizeRelayUrl(relayUrl ?? this.runtime.config.relayUrl)
+    const creds = this.credentials
+    if (!creds || typeof creds.set !== 'function') throw Object.assign(new Error('DSH 没有可用的凭据存储，无法安全保存实例私钥'), { code: 'no_credentials' })
+    this.lastError = null
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+    const publicDer = publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')
+    let response
+    try {
+      response = await this.fetchImpl(`${url}/relay/_api/enroll`, {
+        method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ code: normalizedCode, label: cleanLabel, publicKey: publicDer, pluginVersion: this.version }),
+        signal: AbortSignal.timeout(20_000),
+      })
+    } catch (error) {
+      throw Object.assign(new Error(`无法连接中继：${error instanceof Error ? error.message : String(error)}`), { code: 'network' })
+    }
+    let payload
+    try { payload = await response.json() } catch { payload = {} }
+    if (!response.ok || payload.ok !== true || typeof payload.instanceId !== 'string') {
+      throw Object.assign(new Error(payload.message ?? `配对失败（HTTP ${response.status}）`), { code: payload.code ?? 'enroll_failed' })
+    }
+    const slot = slotName()
+    const refs = keyRefs(slot)
+    const privateDer = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64url')
+    try {
+      await creds.set(refs.privateKey, privateDer)
+      await creds.set(refs.instanceId, payload.instanceId)
+    } catch (error) {
+      await creds.unset(refs.privateKey).catch(() => {})
+      await creds.unset(refs.instanceId).catch(() => {})
+      throw Object.assign(new Error(`无法保存实例私钥：${error instanceof Error ? error.message : String(error)}`), { code: 'credential_write_failed' })
+    }
+    this.disposeSessions()
+    this.closeSocket('repair')
+    this.clearIdentityCache()
+    Object.assign(this.runtime.config, { relayUrl: url, relayEnabled: true, relayLabel: cleanLabel, relaySlot: slot })
+    this.configuredInstanceId = payload.instanceId
+    this.configuredLabel = cleanLabel
+    this.state = 'connecting'
+    this.lastError = null
+    this.reconnectAttempt = 0
+    this.runtime.persistConfig?.()
+    this.connect()
+    return this.status()
+  }
+
+  async unpair() {
+    this.lastError = null
+    if (this.state === 'connected') {
+      try { await this.requestServer('instance.unpairSelf', {}, 4000) } catch {}
+    }
+    const slot = this.runtime.config.relaySlot
+    const creds = this.credentials
+    if (slot && creds) {
+      const refs = keyRefs(slot)
+      await creds.unset(refs.privateKey).catch(() => {})
+      await creds.unset(refs.instanceId).catch(() => {})
+    }
+    this.closeSocket('unpaired')
+    this.clearIdentityCache()
+    Object.assign(this.runtime.config, { relayEnabled: false, relaySlot: '', relayLabel: '' })
+    this.state = 'unpaired'
+    this.clearIdentityCache()
+    this.runtime.persistConfig?.()
+    return this.status()
+  }
+
+  reconnect() {
+    if (this.state === 'connected' || this.state === 'connecting') return this.status()
+    this.reconnectAttempt = 0
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined }
+    this.connect()
+    return this.status()
+  }
+
+  clearIdentityCache() {
+    this.linkCache.clear()
+    this.disposeSessions()
+  }
+
+  disposeSessions() {
+    for (const session of this.sessions.values()) session.dispose()
+    this.sessions.clear()
+    this.pending.clear()
+    this.uploads.clear()
+  }
+
+  closeSocket(reason = '') {
+    const ws = this.ws
+    this.ws = null
+    if (!ws) return
+    try { ws.close(1000, reason.slice(0, 100)) } catch {}
+    for (const waiter of this.serverRequests.values()) { clearTimeout(waiter.timer); waiter.reject(Object.assign(new Error('中继连接已断开'), { code: 'offline' })) }
+    this.serverRequests.clear()
+    this.uploads.clear()
+  }
+
+  async connect() {
+    if (this.stopped) return
+    if (!this.runtime.config.relayEnabled || !this.runtime.config.relaySlot) { this.state = 'unpaired'; return }
+    if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) return
+    if (!this.WebSocketImpl) { this.state = 'error'; this.lastError = '当前 Node 运行时不支持 WebSocket'; return }
+    let ws
+    try { ws = new this.WebSocketImpl(wsUrlFor(this.runtime.config.relayUrl)) } catch (error) {
+      this.state = 'error'; this.lastError = error instanceof Error ? error.message : String(error); this.scheduleReconnect(); return
+    }
+    this.ws = ws
+    this.state = this.reconnectAttempt > 0 ? 'reconnecting' : 'connecting'
+    ws.addEventListener('message', event => { if (this.ws === ws) void this.handleMessage(ws, event.data) })
+    ws.addEventListener('close', event => { if (this.ws === ws) this.handleClose(ws, event) })
+    ws.addEventListener('error', () => { if (this.ws === ws && !this.lastError) this.lastError = '无法连接中继服务器' })
+  }
+
+  scheduleReconnect() {
+    if (this.stopped) return
+    if (this.reconnectTimer) return
+    const delay = RECONNECT_DELAYS[Math.min(this.reconnectAttempt, RECONNECT_DELAYS.length - 1)]
+    this.reconnectAttempt += 1
+    this.state = 'reconnecting'
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined
+      void this.connect()
+    }, delay)
+    this.reconnectTimer.unref?.()
+  }
+
+  handleClose(ws, event) {
+    if (this.ws !== ws) return
+    this.ws = null
+    for (const waiter of this.serverRequests.values()) { clearTimeout(waiter.timer); waiter.reject(Object.assign(new Error('中继连接已断开'), { code: 'offline' })) }
+    this.serverRequests.clear()
+    this.uploads.clear()
+    const code = event?.code ?? 1006
+    if (this.stopped) return
+    if (code === 4003 || code === 4005) {
+      this.state = 'unauthorized'
+      this.lastError = code === 4005 ? '此实例已被中继撤销或解除配对' : '中继拒绝了此实例的身份凭据'
+      this.emit()
+      return
+    }
+    this.lastError = this.lastError || '与中继的连接已中断，正在重连'
+    this.emit()
+    this.scheduleReconnect()
+  }
+
+  async handleMessage(ws, raw) {
+    let message
+    try { message = JSON.parse(typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8')) } catch { return }
+    if (message.type === 'challenge') {
+      try {
+        const slot = this.runtime.config.relaySlot
+        const creds = this.credentials
+        const [key, instance] = await Promise.all([creds.resolve(keyRefs(slot).privateKey), creds.resolve(keyRefs(slot).instanceId)])
+        if (!key?.value || !instance?.value) throw new Error('缺少实例凭据')
+        const payload = `dsh-bark-relay:${PROTOCOL}:${message.challenge}`
+        const signature = sign(null, Buffer.from(payload), (await import('node:crypto')).createPrivateKey({ key: Buffer.from(key.value, 'base64url'), type: 'pkcs8', format: 'der' })).toString('base64url')
+        ws.send(JSON.stringify({ type: 'auth', instanceId: instance.value, signature, pluginVersion: this.version, dshVersion: '' }))
+      } catch (error) {
+        this.lastError = error instanceof Error ? error.message : String(error)
+        ws.close(4003, 'credential failure')
+      }
+      return
+    }
+    if (message.type === 'ready') {
+      this.state = 'connected'
+      this.lastError = null
+      this.lastConnectedAt = Date.now()
+      this.reconnectAttempt = 0
+      if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined }
+      this.emit()
+      return
+    }
+    if (message.type === 'response') {
+      const waiter = this.serverRequests.get(message.id)
+      if (!waiter) return
+      this.serverRequests.delete(message.id)
+      clearTimeout(waiter.timer)
+      if (message.ok) waiter.resolve(message.result)
+      else waiter.reject(Object.assign(new Error(message.error?.message ?? '中继请求失败'), { code: message.error?.code ?? 'relay_error' }))
+      return
+    }
+    if (message.type === 'request') {
+      try {
+        const result = await this.handleServerRequest(message.method, message.params ?? {})
+        if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'response', id: message.id, ok: true, result }))
+      } catch (error) {
+        if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'response', id: message.id, ok: false, error: errorOf(error) }))
+      }
+    }
+  }
+
+  requestServer(method, params, timeoutMs = 15_000) {
+    const ws = this.ws
+    if (!ws || ws.readyState !== 1 || this.state !== 'connected') return Promise.reject(Object.assign(new Error('中继当前未连接'), { code: 'offline' }))
+    const id = requestId()
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { this.serverRequests.delete(id); reject(Object.assign(new Error('中继请求超时'), { code: 'timeout' })) }, timeoutMs)
+      timer.unref?.()
+      this.serverRequests.set(id, { resolve, reject, timer })
+      try { ws.send(JSON.stringify({ type: 'request', id, method, params })) } catch (error) { clearTimeout(timer); this.serverRequests.delete(id); reject(error) }
+    })
+  }
+
+  notify(method, params) {
+    const ws = this.ws
+    if (!ws || ws.readyState !== 1 || this.state !== 'connected') return
+    try { ws.send(JSON.stringify({ type: 'notify', method, params })) } catch {}
+  }
+
+  async ensureLink(sessionId, title) {
+    const sid = String(sessionId ?? '')
+    if (!sid) throw Object.assign(new Error('缺少会话 ID'), { code: 'bad_request' })
+    const session = this.sessions.get(sid)
+    const resolvedTitle = title ?? session?.builder.title ?? this.liveTitle(sid)
+    const result = await this.requestServer('link.ensure', { sessionId: sid, title: resolvedTitle })
+    if (result?.url) this.linkCache.set(sid, result)
+    return result
+  }
+
+  async resetLink(sessionId) {
+    const sid = String(sessionId ?? '')
+    if (!sid) throw Object.assign(new Error('缺少会话 ID'), { code: 'bad_request' })
+    const result = await this.requestServer('link.rotate', { sessionId: sid, title: this.sessions.get(sid)?.builder.title ?? this.liveTitle(sid) })
+    if (result?.url) this.linkCache.set(sid, result)
+    return result
+  }
+
+  async linkForNotification(sessionId) {
+    if (!this.runtime.config.relayEnabled || !this.configuredInstanceId) return undefined
+    const cached = this.linkCache.get(sessionId)
+    if (cached?.url) return cached.url
+    if (this.state !== 'connected') return undefined
+    try { const link = await this.ensureLink(sessionId); return link?.url } catch { return undefined }
+  }
+
+  testUrl() {
+    if (!this.runtime.config.relayEnabled) return undefined
+    return `${this.runtime.config.relayUrl}/relay/`
+  }
+
+  liveTitle(sessionId) {
+    try {
+      const agent = this.ctx.get('agents')?.get?.(sessionId)
+      const title = this.ctx.get('sessionTitle')?.get?.(agent?.session)?.title
+      if (typeof title === 'string' && title) return title
+    } catch {}
+    const cwd = this.ctx.get('sessions')?.get?.(sessionId)?.header?.cwd
+    if (typeof cwd === 'string' && cwd) return basename(cwd)
+    return ''
+  }
+
+  pendingOf(sessionId) {
+    let map = this.pending.get(sessionId)
+    if (map === undefined) { map = new Map(); this.pending.set(sessionId, map) }
+    return map
+  }
+
+  pendingFor(sessionId) {
+    const map = this.pending.get(sessionId)
+    if (!map) return []
+    return Array.from(map.values()).map(entry => ({ ...entry.public, ...(entry.public.kind === 'question' ? { questions: entry.public.questions.map(item => ({ ...item })) } : {}) }))
+  }
+
+  emitPending(sessionId) {
+    const session = this.sessions.get(sessionId)
+    if (session && session.started && !session.disposed) session.pushView()
+  }
+
+  beginApproval(sessionId, request) {
+    const callId = request.callId === undefined ? '' : String(request.callId)
+    const id = `approval:${callId || randomUUID()}`
+    const display = request.displayReason && typeof request.displayReason === 'object'
+      ? (request.displayReason.zh ?? request.displayReason.en ?? '') : ''
+    const reason = String(display || request.reason || '')
+    const deferred = Promise.withResolvers()
+    const entry = {
+      kind: 'approval', id, sessionId, request, resolve: deferred.resolve,
+      public: { id, kind: 'approval', toolName: String(request.toolName ?? 'tool'), reason, ...(callId ? { callId } : {}), createdAt: Date.now() },
+    }
+    this.pendingOf(sessionId).set(id, entry)
+    this.emitPending(sessionId)
+    return { id, promise: deferred.promise }
+  }
+
+  beginQuestion(sessionId, request) {
+    const questions = cleanPublicQuestions(Array.isArray(request.questions) ? request.questions : [])
+    const callId = request.wait?.callId === undefined ? '' : String(request.wait.callId)
+    const id = `question:${callId || randomUUID()}`
+    const deferred = Promise.withResolvers()
+    const entry = {
+      kind: 'question', id, sessionId, request, resolve: deferred.resolve,
+      public: { id, kind: 'question', questions, ...(callId ? { callId } : {}), createdAt: Date.now() },
+    }
+    this.pendingOf(sessionId).set(id, entry)
+    this.emitPending(sessionId)
+    return { id, promise: deferred.promise }
+  }
+
+  withdrawPending(sessionId, pendingId) {
+    const map = this.pending.get(sessionId)
+    if (!map || !pendingId) return
+    if (map.delete(pendingId)) {
+      if (map.size === 0) this.pending.delete(sessionId)
+      this.emitPending(sessionId)
+    }
+  }
+
+  hasPending(sessionId) {
+    return (this.pending.get(sessionId)?.size ?? 0) > 0
+  }
+
+  submitAnswer(sessionId, pendingId, payload) {
+    const map = this.pending.get(sessionId)
+    const entry = map?.get(pendingId)
+    if (!entry) throw Object.assign(new Error('这个请求已经处理、过期或不存在'), { code: 'stale' })
+    if (entry.kind === 'approval') {
+      const outcome = payload?.outcome ?? payload?.value
+      if (outcome !== 'allowed-once' && outcome !== 'rejected') throw Object.assign(new Error('审批结果无效'), { code: 'bad_answer' })
+      map.delete(pendingId)
+      if (map.size === 0) this.pending.delete(sessionId)
+      this.emitPending(sessionId)
+      entry.resolve(outcome)
+      return { ok: true, outcome }
+    }
+    const normalized = validateAnswers(entry.public.questions, payload?.answers)
+    const originalQuestions = Array.isArray(entry.request.questions) ? entry.request.questions : []
+    if (normalized.answers.length !== originalQuestions.length) throw Object.assign(new Error('问题数量不一致'), { code: 'bad_answer' })
+    map.delete(pendingId)
+    if (map.size === 0) this.pending.delete(sessionId)
+    this.emitPending(sessionId)
+    entry.resolve(normalized)
+    return { ok: true, answer: normalized }
+  }
+
+  async ensureActiveSession(sessionId) {
+    let session = this.sessions.get(sessionId)
+    if (session && !session.disposed) return session
+    session = new RelaySession(this, sessionId)
+    this.sessions.set(sessionId, session)
+    try { await session.start() } catch (error) { this.sessions.delete(sessionId); session.dispose(); throw error }
+    return session
+  }
+
+  async handleServerRequest(method, params) {
+    const sessionId = String(params.sessionId ?? '')
+    switch (method) {
+      case 'session.attach': {
+        if (!sessionId) throw Object.assign(new Error('缺少会话 ID'), { code: 'bad_request' })
+        const session = await this.ensureActiveSession(sessionId)
+        return { view: session.view() }
+      }
+      case 'session.history': {
+        const session = await this.ensureActiveSession(sessionId)
+        return await session.history(params.beforeSeq, params.limit)
+      }
+      case 'session.answer':
+        return this.submitAnswer(sessionId, String(params.pendingId ?? ''), params.payload ?? {})
+      case 'session.message':
+        return await this.sendMessage(sessionId, params)
+      case 'upload.begin': {
+        const uploadId = String(params.uploadId ?? '')
+        if (!/^[a-f0-9-]{36}$/.test(uploadId)) throw Object.assign(new Error('上传编号无效'), { code: 'bad_request' })
+        const size = Number(params.size)
+        if (!Number.isSafeInteger(size) || size < 0 || size > 128 * 1024 * 1024) throw Object.assign(new Error('附件大小超出范围'), { code: 'invalid_size' })
+        this.uploads.set(uploadId, {
+          sessionId, kind: params.kind === 'image' ? 'image' : 'file', name: String(params.name ?? 'attachment').slice(0, 180),
+          mediaType: String(params.mediaType ?? 'application/octet-stream'), size, chunks: [], bytes: 0, createdAt: Date.now(),
+        })
+        return { ok: true }
+      }
+      case 'upload.chunk': {
+        const upload = this.uploads.get(String(params.uploadId ?? ''))
+        if (!upload || upload.sessionId !== sessionId) throw Object.assign(new Error('上传不存在'), { code: 'not_found' })
+        const chunk = Buffer.from(String(params.data ?? ''), 'base64')
+        if (upload.bytes + chunk.length > upload.size) throw Object.assign(new Error('上传超出声明大小'), { code: 'too_large' })
+        upload.chunks.push(chunk)
+        upload.bytes += chunk.length
+        return { received: upload.bytes }
+      }
+      case 'upload.finish': {
+        const uploadId = String(params.uploadId ?? '')
+        const upload = this.uploads.get(uploadId)
+        if (!upload || upload.sessionId !== sessionId) throw Object.assign(new Error('上传不存在'), { code: 'not_found' })
+        if (upload.bytes !== upload.size) throw Object.assign(new Error('上传尚未完成'), { code: 'incomplete' })
+        const fileUploads = this.ctx.get('fileUploads')
+        if (!fileUploads) throw Object.assign(new Error('DSH 附件服务不可用'), { code: 'unavailable' })
+        const data = (async function* () { for (const chunk of upload.chunks) yield new Uint8Array(chunk) })()
+        let stored
+        if (upload.kind === 'image') {
+          stored = await fileUploads.uploadImageStream({ sessionId, data, mediaType: upload.mediaType, name: upload.name, signal: AbortSignal.timeout(120_000) })
+          upload.receiptId = stored.receiptId
+          upload.chunks = []
+          return { receiptId: stored.receiptId, attachment: stored.image, kind: 'image', name: upload.name, mediaType: upload.mediaType }
+        }
+        stored = await fileUploads.uploadStream({ sessionId, data, name: upload.name, signal: AbortSignal.timeout(120_000) })
+        upload.receiptId = stored.receiptId
+        upload.chunks = []
+        return { receiptId: stored.receiptId, attachment: stored.file, kind: 'file', name: stored.file.name ?? upload.name, mediaType: upload.mediaType }
+      }
+      case 'upload.cancel':
+        this.uploads.delete(String(params.uploadId ?? ''))
+        return { ok: true }
+      case 'attachment.read':
+        return await this.readAttachment(sessionId, String(params.attachmentId ?? ''), params.kind === 'image' ? 'image' : 'file')
+      default:
+        throw Object.assign(new Error(`未知方法：${method}`), { code: 'unknown_method' })
+    }
+  }
+
+  async sendMessage(sessionId, params) {
+    if (!sessionId) throw Object.assign(new Error('缺少会话 ID'), { code: 'bad_request' })
+    if (this.hasPending(sessionId)) throw Object.assign(new Error('请先处理当前的待确认操作或问题'), { code: 'pending' })
+    const text = typeof params.text === 'string' ? params.text : ''
+    if (text.length > MAX_MESSAGE_TEXT) throw Object.assign(new Error('消息过长'), { code: 'too_long' })
+    const attachments = Array.isArray(params.attachments) ? params.attachments : []
+    const content = []
+    if (text.trim() !== '') content.push({ type: 'text', text })
+    const usedUploads = []
+    for (const attachment of attachments) {
+      const upload = this.uploads.get(String(attachment.uploadId ?? ''))
+      // The relay sends receiptId (not uploadId); find the matching staged record.
+      const entry = upload ?? [...this.uploads.entries()].find(([, item]) => item.receiptId === attachment.receiptId)?.[1]
+      const receiptId = attachment.receiptId ?? entry?.receiptId
+      if (!receiptId) throw Object.assign(new Error('附件尚未准备完成'), { code: 'invalid_attachment' })
+      content.push({ type: 'file', receiptId })
+      if (entry) usedUploads.push(entry)
+    }
+    if (content.length === 0) throw Object.assign(new Error('消息不能为空'), { code: 'empty' })
+    const controller = this.ctx.get('sessionController')
+    if (!controller || typeof controller.prompt !== 'function') throw Object.assign(new Error('DSH 会话控制器不可用'), { code: 'unavailable' })
+    await controller.prompt({
+      requestId: String(params.requestId ?? requestId()), sessionId, mode: 'queue', content,
+    }, AbortSignal.timeout(60_000))
+    for (const [id, entry] of this.uploads.entries()) {
+      if (usedUploads.includes(entry)) this.uploads.delete(id)
+    }
+    return { accepted: true }
+  }
+
+  async readAttachment(sessionId, attachmentId, kind) {
+    const session = await this.ensureActiveSession(sessionId)
+    let ref
+    for (const message of session.builder.messageList()) {
+      for (const block of message.blocks ?? []) {
+        if ((block.type === 'image' || block.type === 'file') && block.attachment?.attachmentId === attachmentId) {
+          ref = block.attachment
+          kind = block.type
+          break
+        }
+      }
+      if (ref) break
+    }
+    if (!ref) throw Object.assign(new Error('会话中没有这个附件'), { code: 'not_found' })
+    const attachments = this.ctx.get('attachments')
+    if (!attachments) throw Object.assign(new Error('DSH 附件服务不可用'), { code: 'unavailable' })
+    if (kind === 'image') {
+      const stored = await attachments.readImage(ref, AbortSignal.timeout(60_000))
+      return { kind: 'image', mediaType: stored.ref.mediaType, name: stored.ref.name ?? ref.name ?? 'image', dataBase64: Buffer.from(stored.data).toString('base64') }
+    }
+    const chunks = []
+    let bytes = 0
+    for await (const chunk of attachments.readFileStream(ref, AbortSignal.timeout(120_000))) {
+      const buffer = Buffer.from(chunk)
+      bytes += buffer.length
+      if (bytes > 256 * 1024 * 1024) throw Object.assign(new Error('附件过大，无法在中继页面下载'), { code: 'too_large' })
+      chunks.push(buffer)
+    }
+    return { kind: 'file', mediaType: 'application/octet-stream', name: ref.name ?? 'attachment', dataBase64: Buffer.concat(chunks).toString('base64') }
+  }
+}

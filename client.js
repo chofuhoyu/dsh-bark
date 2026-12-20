@@ -209,6 +209,44 @@ window.__ModuleLoader__.load({
       'invalid.icon': 'The icon must be an http or https URL.',
       'invalid.template': 'Templates are limited to 4000 characters.',
       'invalid.number': 'Check the numeric fields.',
+      'relay.title': 'Relay connection',
+      'relay.desc': 'Connect this DSH profile to the relay so Bark notifications can carry an interactive session link. Every profile has its own instance identity.',
+      'relay.url': 'Relay address',
+      'relay.label': 'Instance name',
+      'relay.labelPlaceholder': 'e.g. Office workstation',
+      'relay.code': 'Connection key',
+      'relay.codePlaceholder': 'Paste a one-time key generated in the relay admin console',
+      'relay.pair': 'Pair and connect',
+      'relay.pairing': 'Pairing…',
+      'relay.unpair': 'Unpair',
+      'relay.unpairConfirm': 'Click again to unpair',
+      'relay.reconnect': 'Reconnect',
+      'relay.connected': 'Connected',
+      'relay.connecting': 'Connecting',
+      'relay.reconnecting': 'Reconnecting',
+      'relay.unpaired': 'Not paired',
+      'relay.unauthorized': 'Revoked or unauthorized',
+      'relay.error': 'Connection error',
+      'relay.instanceId': 'Instance ID',
+      'relay.admin': 'Open admin console',
+      'relay.privateNote': 'The private key is generated on this device and kept in the DSH credential store. It never appears in this page or in logs.',
+      'relay.pairSuccess': 'Paired. Connecting to the relay…',
+      'relay.unpairSuccess': 'Unpaired from relay.',
+      'relay.copy': 'Copy',
+      'relay.copied': 'Copied',
+      'relay.open': 'Open',
+      'relay.panelTitle': 'DSH Relay',
+      'relay.panelLink': 'Session link',
+      'relay.panelNoLink': 'The relay is online. A link will be created for this session.',
+      'relay.reset': 'Reset link',
+      'relay.resetConfirm': 'Click again to invalidate the old link',
+      'relay.resetDone': 'Link reset. Old pages are now invalid.',
+      'relay.panelUnpaired': 'Relay is not paired. Configure it in Settings → Bark reminders.',
+      'relay.panelOffline': 'The relay is offline; actions are paused.',
+      'relay.lastSync': 'Connection status updates automatically.',
+      'relay.lastConnected': 'Last connected',
+      'relay.linkForSession': 'Anyone with this link can view this session and interact with it while this DSH is online.',
+      'relay.loading': 'Loading relay status…',
     }
 
     /** Chinese page copy. */
@@ -389,6 +427,44 @@ window.__ModuleLoader__.load({
       'invalid.icon': '图标必须是 http 或 https 地址。',
       'invalid.template': '模板最多 4000 个字符。',
       'invalid.number': '请检查数字字段。',
+      'relay.title': '中继连接',
+      'relay.desc': '把这个 DSH profile 连接到中继，让 Bark 通知携带可交互的会话链接。每个 profile 都有独立的实例身份。',
+      'relay.url': '中继地址',
+      'relay.label': '实例名称',
+      'relay.labelPlaceholder': '例如：办公室主机',
+      'relay.code': '连接密钥',
+      'relay.codePlaceholder': '粘贴中继管理后台生成的一次性连接密钥',
+      'relay.pair': '配对并连接',
+      'relay.pairing': '配对中…',
+      'relay.unpair': '解除配对',
+      'relay.unpairConfirm': '再次点击确认解除配对',
+      'relay.reconnect': '重新连接',
+      'relay.connected': '已连接',
+      'relay.connecting': '连接中',
+      'relay.reconnecting': '重连中',
+      'relay.unpaired': '未配对',
+      'relay.unauthorized': '已撤销或鉴权失败',
+      'relay.error': '连接错误',
+      'relay.instanceId': '实例 ID',
+      'relay.admin': '打开管理后台',
+      'relay.privateNote': '私钥在本机生成并保存在 DSH 凭据库中，不会显示在这个页面，也不会进入日志。',
+      'relay.pairSuccess': '配对成功，正在连接中继…',
+      'relay.unpairSuccess': '已解除配对。',
+      'relay.copy': '复制',
+      'relay.copied': '已复制',
+      'relay.open': '打开',
+      'relay.panelTitle': 'DSH Relay',
+      'relay.panelLink': '会话链接',
+      'relay.panelNoLink': '中继在线，将为当前会话申请链接。',
+      'relay.reset': '重置会话链接',
+      'relay.resetConfirm': '再次点击确认重置，旧链接会立即失效',
+      'relay.resetDone': '链接已重置，旧页面已失效。',
+      'relay.panelUnpaired': '尚未配对中继，请在「设置 → Bark 提醒 → 中继连接」中完成配置。',
+      'relay.panelOffline': '中继当前离线，所有操作暂停。',
+      'relay.lastSync': '连接状态会自动更新。',
+      'relay.lastConnected': '最近连接',
+      'relay.linkForSession': '拿到链接的人都可以查看此会话并与 AI 交互，前提是当前 DSH 在线。',
+      'relay.loading': '正在读取中继状态…',
     }
 
     /** Page styles; every color resolves through a theme token. */
@@ -486,6 +562,31 @@ window.__ModuleLoader__.load({
 .bark-loading { padding:12px 0; font-size:14px; line-height:22px; color:var(--dsw-alias-label-secondary); }
 .bark-error-box { border:0.5px solid var(--dsw-alias-state-error-primary); border-radius:var(--dsw-radius-md); padding:12px; font-size:13px; line-height:20px; white-space:pre-wrap; }
 .bark-error-box .bark-btn { margin-top:8px; }
+.bark-relay-form { display:flex; flex-direction:column; gap:10px; padding:12px 0; }
+.bark-relay-field { display:flex; flex-direction:column; gap:4px; }
+.bark-relay-label { font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); }
+.bark-relay-form .bark-input { width:100%; box-sizing:border-box; }
+.bark-relay-inline { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.bark-relay-inline .bark-input { flex:1 1 260px; min-width:0; }
+.bark-relay-status { display:flex; align-items:center; gap:8px; font-size:13px; line-height:20px; font-weight:500; }
+.bark-relay-dot { width:8px; height:8px; border-radius:50%; background:var(--dsw-alias-label-tertiary); flex:0 0 auto; }
+.bark-relay-dot.connected { background:var(--dsw-alias-state-success-primary); box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-success-primary) 16%, transparent); }
+.bark-relay-dot.busy { background:var(--dsw-alias-state-warn-primary); }
+.bark-relay-dot.bad { background:var(--dsw-alias-state-error-primary); }
+.bark-relay-meta { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); gap:8px 16px; padding:10px 0 4px; }
+.bark-relay-meta-label { display:block; font-size:11px; line-height:16px; color:var(--dsw-alias-label-tertiary); }
+.bark-relay-meta-value { display:block; font-size:12px; line-height:18px; color:var(--dsw-alias-label-primary); word-break:break-all; }
+.bark-relay-note { margin:8px 0 0; font-size:12px; line-height:18px; color:var(--dsw-alias-label-tertiary); }
+.bark-relay-error { color:var(--dsw-alias-state-error-primary); font-size:12px; line-height:18px; }
+.bark-relay-linkbox { display:flex; align-items:center; gap:6px; padding:8px 10px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-1); }
+.bark-relay-linkbox code { flex:1; min-width:0; font-size:12px; line-height:18px; word-break:break-all; color:var(--dsw-alias-label-primary); }
+.bark-relay-panel { display:flex; flex-direction:column; gap:8px; padding:2px 0 12px; }
+.bark-relay-panel-row { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.bark-relay-panel-copy { min-width:0; flex:1; }
+.bark-relay-panel-title { font-size:13px; line-height:20px; font-weight:500; }
+.bark-relay-panel-desc { margin:2px 0 0; font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); }
+.bark-relay-panel-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.bark-btn-link { color:var(--dsw-alias-label-primary); text-decoration:none; }
 @media (max-width: 620px) {
   .bark-tiles { grid-template-columns:1fr; }
   .bark-row { align-items:flex-start; flex-direction:column; gap:8px; }
@@ -732,6 +833,255 @@ window.__ModuleLoader__.load({
     /** One inline notice line. */
     function Notice({ kind = 'success', children }) {
       return h('div', { className: `bark-notice ${kind}`, role: 'status' }, children)
+    }
+
+    /** Visual state for one relay connection snapshot. */
+    function relayStatusInfo(status, t) {
+      const state = status?.state ?? 'unpaired'
+      if (state === 'connected') return { label: t('relay.connected'), cls: 'connected' }
+      if (state === 'connecting') return { label: t('relay.connecting'), cls: 'busy' }
+      if (state === 'reconnecting') return { label: t('relay.reconnecting'), cls: 'busy' }
+      if (state === 'unauthorized' || state === 'revoked') return { label: t('relay.unauthorized'), cls: 'bad' }
+      if (state === 'error') return { label: t('relay.error'), cls: 'bad' }
+      return { label: t('relay.unpaired'), cls: '' }
+    }
+
+    /** Relay pairing and connection card on the plugin settings page. */
+    function RelaySettingsCard({ t }) {
+      const [status, setStatus] = useState(undefined)
+      const [relayUrl, setRelayUrl] = useState('https://bark.ryohai.fun')
+      const [label, setLabel] = useState('')
+      const [code, setCode] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
+      const [unpairArmed, setUnpairArmed] = useState(false)
+      const mounted = useRef(true)
+      const urlInitialized = useRef(false)
+
+      const load = useCallback(async () => {
+        try {
+          const result = await api('relay/status')
+          if (!mounted.current) return
+          setStatus(result.status)
+          if (!urlInitialized.current && typeof result.status?.relayUrl === 'string') {
+            setRelayUrl(result.status.relayUrl)
+            urlInitialized.current = true
+          }
+          setError(current => current.startsWith('无法读取状态') ? '' : current)
+        } catch (caught) {
+          if (mounted.current) setError(`无法读取状态：${caught.message}`)
+        }
+      }, [])
+
+      useEffect(() => {
+        mounted.current = true
+        void load()
+        const timer = setInterval(() => { void load() }, 2200)
+        return () => { mounted.current = false; clearInterval(timer) }
+      }, [load])
+
+      useEffect(() => {
+        if (!unpairArmed) return undefined
+        const timer = setTimeout(() => setUnpairArmed(false), 4000)
+        return () => clearTimeout(timer)
+      }, [unpairArmed])
+
+      const pair = async (event) => {
+        event?.preventDefault?.()
+        if (busy) return
+        setBusy(true); setError(''); setNotice('')
+        try {
+          await api('relay/pair', { method: 'POST', body: { code: code.trim(), label: label.trim(), relayUrl: relayUrl.trim() }, timeout: 25_000 })
+          setCode('')
+          setNotice(t('relay.pairSuccess'))
+          await load()
+        } catch (caught) {
+          setError(caught.message)
+          await load()
+        } finally {
+          if (mounted.current) setBusy(false)
+        }
+      }
+
+      const reconnect = async () => {
+        setError(''); setNotice('')
+        try { const result = await api('relay/reconnect', { method: 'POST' }); setStatus(result.status) } catch (caught) { setError(caught.message) }
+      }
+
+      const unpair = async () => {
+        if (!unpairArmed) { setUnpairArmed(true); return }
+        setBusy(true); setError(''); setNotice('')
+        try {
+          const result = await api('relay/unpair', { method: 'POST', timeout: 15_000 })
+          setStatus(result.status); setUnpairArmed(false); setLabel(''); setNotice(t('relay.unpairSuccess'))
+        } catch (caught) { setError(caught.message) } finally { if (mounted.current) setBusy(false) }
+      }
+
+      if (status === undefined) {
+        return h(Card, { title: t('relay.title'), description: t('relay.desc') },
+          h('div', { className: 'bark-loading' }, error || t('relay.loading')))
+      }
+
+      const info = relayStatusInfo(status, t)
+      const configured = typeof status.instanceId === 'string' && status.instanceId !== ''
+      const adminUrl = `${String(relayUrl || status.relayUrl || 'https://bark.ryohai.fun').replace(/\/+$/, '')}/`
+      return h(Card, { title: t('relay.title'), description: t('relay.desc') },
+        error ? h('div', { className: 'bark-relay-error', role: 'alert', style: { paddingTop: '8px' } }, error) : null,
+        notice ? h(Notice, { kind: 'success' }, notice) : null,
+        !configured
+          ? h('form', { className: 'bark-relay-form', onSubmit: pair },
+            h('label', { className: 'bark-relay-field' },
+              h('span', { className: 'bark-relay-label' }, t('relay.url')),
+              h('input', {
+                className: 'bark-input', type: 'url', spellCheck: false, required: true,
+                value: relayUrl, placeholder: 'https://bark.ryohai.fun',
+                onChange: event => setRelayUrl(event.target.value),
+              })),
+            h('label', { className: 'bark-relay-field' },
+              h('span', { className: 'bark-relay-label' }, t('relay.label')),
+              h('input', {
+                className: 'bark-input', type: 'text', maxLength: 120, required: true,
+                value: label, placeholder: t('relay.labelPlaceholder'),
+                onChange: event => setLabel(event.target.value),
+              })),
+            h('label', { className: 'bark-relay-field' },
+              h('span', { className: 'bark-relay-label' }, t('relay.code')),
+              h('input', {
+                className: 'bark-input', type: 'password', autoComplete: 'off', spellCheck: false, required: true,
+                value: code, placeholder: t('relay.codePlaceholder'),
+                onChange: event => setCode(event.target.value),
+              })),
+            h('div', { className: 'bark-relay-inline' },
+              h('button', { type: 'submit', className: 'bark-btn primary', disabled: busy }, busy ? t('relay.pairing') : t('relay.pair')),
+              h('a', { className: 'bark-btn bark-btn-link', href: adminUrl, target: '_blank', rel: 'noopener noreferrer' }, t('relay.admin'))),
+            h('p', { className: 'bark-relay-note' }, t('relay.privateNote')))
+          : h('div', null,
+            h('div', { className: 'bark-relay-status', style: { paddingTop: '12px' } },
+              h('span', { className: `bark-relay-dot ${info.cls}`, 'aria-hidden': true }),
+              h('span', null, info.label)),
+            status.lastError ? h('div', { className: 'bark-relay-error' }, status.lastError) : null,
+            h('div', { className: 'bark-relay-meta' },
+              h('div', null,
+                h('span', { className: 'bark-relay-meta-label' }, t('relay.label')),
+                h('span', { className: 'bark-relay-meta-value' }, status.label || '—')),
+              h('div', null,
+                h('span', { className: 'bark-relay-meta-label' }, t('relay.instanceId')),
+                h('code', { className: 'bark-relay-meta-value' }, status.instanceId)),
+              h('div', null,
+                h('span', { className: 'bark-relay-meta-label' }, t('relay.url')),
+                h('span', { className: 'bark-relay-meta-value' }, status.relayUrl)),
+              h('div', null,
+                h('span', { className: 'bark-relay-meta-label' }, t('relay.lastConnected')),
+                h('span', { className: 'bark-relay-meta-value' }, status.lastConnectedAt
+                  ? new Date(status.lastConnectedAt).toLocaleString()
+                  : '—'))),
+            h('div', { className: 'bark-relay-inline', style: { paddingTop: '8px' } },
+              info.cls !== 'connected' && info.cls !== 'bad'
+                ? h('button', { type: 'button', className: 'bark-btn', onClick: reconnect }, t('relay.reconnect'))
+                : null,
+              h('button', { type: 'button', className: 'bark-btn', disabled: busy, onClick: unpair }, unpairArmed ? t('relay.unpairConfirm') : t('relay.unpair')),
+              h('a', { className: 'bark-btn bark-btn-link', href: adminUrl, target: '_blank', rel: 'noopener noreferrer' }, t('relay.admin'))),
+            h('p', { className: 'bark-relay-note' }, t('relay.privateNote'))))
+    }
+
+    /** Native DSH session-panel section showing connection state and the link for this session. */
+    function RelaySessionPanel({ sessionId, t }) {
+      const [status, setStatus] = useState(undefined)
+      const [link, setLink] = useState(undefined)
+      const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [copyState, setCopyState] = useState('')
+      const [resetArmed, setResetArmed] = useState(false)
+      const mounted = useRef(true)
+
+      const load = useCallback(async () => {
+        try {
+          const statusResult = await api('relay/status')
+          if (!mounted.current) return
+          const next = statusResult.status
+          setStatus(next)
+          if (next.connected) {
+            const linkResult = await api(`relay/session-link?sessionId=${encodeURIComponent(sessionId)}`, { timeout: 20_000 })
+            if (!mounted.current) return
+            setLink(linkResult)
+            setError('')
+          } else if (next.state === 'unpaired' || next.state === 'unauthorized' || next.state === 'revoked') {
+            setLink(undefined)
+          }
+        } catch (caught) {
+          if (mounted.current) setError(caught.message)
+        }
+      }, [sessionId])
+
+      useEffect(() => {
+        mounted.current = true
+        void load()
+        const timer = setInterval(() => { void load() }, 2300)
+        return () => { mounted.current = false; clearInterval(timer) }
+      }, [load])
+
+      useEffect(() => {
+        if (!resetArmed) return undefined
+        const timer = setTimeout(() => setResetArmed(false), 4500)
+        return () => clearTimeout(timer)
+      }, [resetArmed])
+
+      const copy = async () => {
+        if (!link?.url) return
+        try {
+          await navigator.clipboard.writeText(link.url)
+          setCopyState('copied')
+          setTimeout(() => { if (mounted.current) setCopyState('') }, 1800)
+        } catch { setError(t('relay.copy') + '失败') }
+      }
+
+      const reset = async () => {
+        if (!resetArmed) { setResetArmed(true); return }
+        setBusy(true); setError(''); setNotice('')
+        try {
+          const result = await api('relay/session-link/reset', { method: 'POST', body: { sessionId }, timeout: 20_000 })
+          setLink(result); setResetArmed(false); setNotice(t('relay.resetDone'))
+        } catch (caught) { setError(caught.message) } finally { if (mounted.current) setBusy(false) }
+      }
+
+      const state = status?.state ?? 'unpaired'
+      const info = relayStatusInfo(status, t)
+      return h(React.Fragment, null,
+        h('style', { dangerouslySetInnerHTML: { __html: CSS } }),
+        h('div', { className: 'bark-relay-panel' },
+          h('div', { className: 'bark-relay-panel-row' },
+            h('div', { className: 'bark-relay-panel-copy' },
+              h('div', { className: 'bark-relay-status' },
+                h('span', { className: `bark-relay-dot ${info.cls}`, 'aria-hidden': true }),
+                h('span', null, status === undefined ? t('relay.loading') : info.label)),
+              status?.instanceId ? h('p', { className: 'bark-relay-panel-desc' }, `${status.label || 'DSH'} · ${status.instanceId}`) : null),
+            h('button', { type: 'button', className: 'bark-btn small', onClick: () => { void load() }, 'aria-label': 'Refresh' }, '↻')),
+          state === 'unpaired'
+            ? h('p', { className: 'bark-relay-panel-desc' }, t('relay.panelUnpaired'))
+            : null,
+          status?.lastError && state !== 'connected'
+            ? h('div', { className: 'bark-relay-error' }, status.lastError)
+            : null,
+          error ? h('div', { className: 'bark-relay-error', role: 'alert' }, error) : null,
+          notice ? h('div', { className: 'bark-relay-panel-desc', style: { color: 'var(--dsw-alias-state-success-primary)' } }, notice) : null,
+          info.cls !== 'connected' && state !== 'unpaired'
+            ? h('p', { className: 'bark-relay-panel-desc' }, state === 'reconnecting' || state === 'connecting' ? t('relay.reconnecting') + '…' : t('relay.panelOffline'))
+            : null,
+          link?.url
+            ? h(React.Fragment, null,
+              h('span', { className: 'bark-relay-meta-label' }, t('relay.panelLink')),
+              h('div', { className: 'bark-relay-linkbox' },
+                h('code', null, link.url),
+                h('button', { type: 'button', className: 'bark-btn small', onClick: copy }, copyState === 'copied' ? t('relay.copied') : t('relay.copy'))),
+              h('div', { className: 'bark-relay-panel-actions' },
+                h('a', { className: 'bark-btn small bark-btn-link', href: link.url, target: '_blank', rel: 'noopener noreferrer' }, t('relay.open')),
+                h('button', { type: 'button', className: 'bark-btn small', disabled: busy || state !== 'connected', onClick: reset }, resetArmed ? t('relay.resetConfirm') : t('relay.reset'))),
+              h('p', { className: 'bark-relay-panel-desc' }, t('relay.linkForSession')))
+            : info.cls === 'connected'
+              ? h('p', { className: 'bark-relay-panel-desc' }, t('relay.panelNoLink'))
+              : null))
     }
 
     /** The settings page. */
@@ -1133,6 +1483,8 @@ window.__ModuleLoader__.load({
 
         notice === undefined ? null : h(Notice, { kind: notice.kind }, notice.text),
 
+        h(RelaySettingsCard, { t }),
+
         h(Card, { title: t('basic.title') },
           h(Row, { label: t('basic.enabled'), description: t('basic.enabledDesc') },
             h(Switch, {
@@ -1475,6 +1827,13 @@ window.__ModuleLoader__.load({
         name: 'settings.section.icon',
         id: 'bark-reminder',
       }, BellIcon)), 'bark-reminder: settings icon')
+      ctx.effect(() => ctx.slots.inject('conversation.session.panel.section', () => ctx.slots.register({
+        name: 'conversation.session.panel.section',
+        id: 'bark-relay',
+        order: 80,
+        label: () => t('relay.panelTitle'),
+        locale: NS,
+      }, props => h(RelaySessionPanel, { ...props, t }))), 'bark-reminder: relay session panel')
     }
 
     return { inject: ['slots', 'locale'], apply }

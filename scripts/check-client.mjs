@@ -16,7 +16,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
 const CLIENT_PATH = fileURLToPath(new URL('../client.js', import.meta.url))
-const MESSAGES_PATH = fileURLToPath(new URL('../host/messages.js', import.meta.url))
+const MESSAGES_URL = new URL('../host/messages.js', import.meta.url)
 
 /** Minimal React surface the bundle touches before its components render. */
 const reactStub = {
@@ -85,7 +85,7 @@ for (const key of literalKeys) {
   }
 }
 
-const { TEMPLATE_VARIABLES, renderNotification, sampleVars } = await import(MESSAGES_PATH)
+const { TEMPLATE_VARIABLES, renderNotification, sampleVars } = await import(MESSAGES_URL.href)
 const listMatch = source.match(/const VARIABLES = \[([\s\S]*?)\]/)
 const pageVariables = listMatch === null
   ? []
@@ -142,5 +142,5 @@ if (problems.length > 0) {
   process.exitCode = 1
 }
 
-if (registered.length !== 2) throw new Error(`expected the settings page and icon registrations, got ${registered.length}`)
+if (registered.length !== 3) throw new Error(`expected the settings page, icon, and relay session panel registrations, got ${registered.length}`)
 console.log(`client ok: ${languages.join('/')}, ${literalKeys.size} literal keys, ${TEMPLATE_VARIABLES.length} variables, ${registered.length} registrations`)

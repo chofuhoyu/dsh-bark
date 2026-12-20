@@ -1,7 +1,7 @@
 {
   "name": "dsh-bark-reminder",
   "version": "0.2.0",
-  "description": "Push Bark notifications to your iPhone when DeepSeek Harness requires your attention: approvals, auto-review feedback, sandbox escalation, questions, and finished turns.",
+  "description": "Push Bark notifications with interactive relay links when DeepSeek Harness requires attention: follow conversations, answer approvals and questions, and send messages, images, and files from your phone.",
   "keywords": [
     "dsh",
     "deepseek-harness",

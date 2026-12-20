@@ -7,6 +7,7 @@
 
 import { resolveConfig } from './host/config.js'
 import { createRoutes } from './host/http.js'
+import { RelayBridge } from './host/relay.js'
 import { BarkReminderRuntime } from './host/runtime.js'
 
 /** Cordis plugin name used by Loader diagnostics. */
@@ -22,8 +23,16 @@ export function apply(ctx, rawConfig = {}) {
   for (const warning of warnings) ctx.logger.warn(`bark-reminder: ${warning}`)
 
   const runtime = new BarkReminderRuntime(ctx, config)
+  const relay = new RelayBridge(ctx, runtime)
+  runtime.setRelayBridge(relay)
   runtime.install()
-  ctx.effect(() => () => runtime.dispose(), 'bark-reminder: runtime')
+  void relay.install().catch((error) => {
+    ctx.logger.warn(`bark-reminder: relay initialization failed: ${error instanceof Error ? error.message : String(error)}`)
+  })
+  ctx.effect(() => () => {
+    relay.dispose()
+    runtime.dispose()
+  }, 'bark-reminder: runtime')
 
   // The settings routes exist only where a browser carrier does; a headless
   // profile keeps the reminder runtime without them.
@@ -32,7 +41,7 @@ export function apply(ctx, rawConfig = {}) {
       const connection = scope.get('connection')
       if (connection === undefined) return
       const disposers = []
-      for (const route of createRoutes(ctx, runtime)) {
+      for (const route of createRoutes(ctx, runtime, relay)) {
         try {
           disposers.push(connection.fetch.register(route))
         } catch (error) {

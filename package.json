@@ -1,6 +1,6 @@
 {
   "name": "dsh-bark-reminder",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "Push Bark notifications with interactive relay links when DeepSeek Harness requires attention: follow conversations, answer approvals and questions, and send messages, images, and files from your phone.",
   "keywords": [
     "dsh",

@@ -51,6 +51,10 @@ function errorOf(error) {
   return { code: error?.code ?? 'error', message: error instanceof Error ? error.message : String(error) }
 }
 
+function paramsValidLinkChange(value) {
+  return value !== null && typeof value === 'object' && typeof value.sessionId === 'string' && value.sessionId !== ''
+}
+
 function requestId() {
   return randomUUID()
 }
@@ -119,6 +123,7 @@ class RelaySession {
     this.startPromise = undefined
     this.streamTimer = undefined
     this.lastSeq = -1
+    this.knownAttachments = new Map()
   }
 
   async start() {
@@ -178,7 +183,13 @@ class RelaySession {
     } catch (error) {
       if (!this.disposed && !this.abort.signal.aborted) {
         this.bridge.ctx.logger.warn(`bark-reminder: relay session stream failed: ${error instanceof Error ? error.message : String(error)}`)
-        this.bridge.notify('session.history_error', { sessionId: this.sessionId, message: '会话实时连接已中断' })
+      }
+    } finally {
+      if (!this.disposed) {
+        this.disposed = true
+        this.abort.abort()
+        if (this.bridge.sessions.get(this.sessionId) === this) this.bridge.sessions.delete(this.sessionId)
+        this.bridge.notify('session.history_error', { sessionId: this.sessionId, message: '会话实时订阅已结束，请重新打开链接或刷新页面' })
       }
     }
   }
@@ -250,6 +261,20 @@ class RelaySession {
     builder.title = this.builder.title
     builder.applyRecords(page.records)
     const messages = builder.messageList()
+    for (const message of messages) {
+      for (const block of message.blocks ?? []) {
+        if ((block.type === 'image' || block.type === 'file') && block.attachment?.attachmentId) {
+          this.knownAttachments.set(block.attachment.attachmentId, { type: block.type, attachment: block.attachment })
+        }
+      }
+    }
+    for (const message of this.builder.messageList()) {
+      for (const block of message.blocks ?? []) {
+        if ((block.type === 'image' || block.type === 'file') && block.attachment?.attachmentId) {
+          this.knownAttachments.set(block.attachment.attachmentId, { type: block.type, attachment: block.attachment })
+        }
+      }
+    }
     return {
       messages,
       hasMore: page.hasMore === true,
@@ -278,6 +303,7 @@ export class RelayBridge {
     this.joint = new Map()
     this.linkCache = new Map()
     this.uploads = new Map()
+    this.attachmentStreams = new Map()
     this.serverRequests = new Map()
     this.ws = null
     this.stopped = false
@@ -307,7 +333,13 @@ export class RelayBridge {
     for (const waiter of this.serverRequests.values()) { clearTimeout(waiter.timer); waiter.reject(Object.assign(new Error('中继已关闭'), { code: 'offline' })) }
     this.serverRequests.clear()
     this.uploads.clear()
+    this.clearAttachmentStreams()
     this.joint.clear()
+  }
+
+  clearAttachmentStreams() {
+    for (const stream of this.attachmentStreams.values()) clearTimeout(stream.timer)
+    this.attachmentStreams.clear()
   }
 
   get credentials() { return this.ctx.get('credentials') }
@@ -384,6 +416,21 @@ export class RelayBridge {
     const url = normalizeRelayUrl(relayUrl ?? this.runtime.config.relayUrl)
     const creds = this.credentials
     if (!creds || typeof creds.set !== 'function') throw Object.assign(new Error('DSH 没有可用的凭据存储，无法安全保存实例私钥'), { code: 'no_credentials' })
+    const previousSlot = this.runtime.config.relaySlot
+    if (this.configuredInstanceId && previousSlot) {
+      if (this.state === 'connected') {
+        try { await this.requestServer('instance.unpairSelf', {}, 5000) } catch (error) {
+          throw Object.assign(new Error(`无法撤销旧的实例身份，尚未生成新配对：${error instanceof Error ? error.message : String(error)}`), { code: 'old_identity_revoke_failed' })
+        }
+      } else if (this.state !== 'unauthorized' && this.state !== 'revoked') {
+        throw Object.assign(new Error('旧实例仍可能有效，请先连接并解除旧配对后再重新配对'), { code: 'old_identity_active' })
+      }
+      const oldRefs = keyRefs(previousSlot)
+      await creds.unset(oldRefs.privateKey).catch(() => {})
+      await creds.unset(oldRefs.instanceId).catch(() => {})
+      this.closeSocket('repair')
+      this.disposeSessions()
+    }
     this.lastError = null
     const { publicKey, privateKey } = generateKeyPairSync('ed25519')
     const publicDer = publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')
@@ -430,7 +477,11 @@ export class RelayBridge {
   async unpair() {
     this.lastError = null
     if (this.state === 'connected') {
-      try { await this.requestServer('instance.unpairSelf', {}, 4000) } catch {}
+      try { await this.requestServer('instance.unpairSelf', {}, 5000) } catch (error) {
+        throw Object.assign(new Error(`无法向中继确认解除配对，本机凭据未删除：${error instanceof Error ? error.message : String(error)}`), { code: 'unpair_failed' })
+      }
+    } else if (this.runtime.config.relayEnabled && this.state !== 'unauthorized' && this.state !== 'revoked' && this.state !== 'unpaired') {
+      throw Object.assign(new Error('中继当前离线。请先恢复连接再解除配对，以免服务器端身份和链接仍然有效'), { code: 'offline' })
     }
     const slot = this.runtime.config.relaySlot
     const creds = this.credentials
@@ -465,6 +516,7 @@ export class RelayBridge {
     for (const session of this.sessions.values()) session.dispose()
     this.sessions.clear()
     this.pending.clear()
+    this.clearAttachmentStreams()
     this.uploads.clear()
   }
 
@@ -476,6 +528,7 @@ export class RelayBridge {
     for (const waiter of this.serverRequests.values()) { clearTimeout(waiter.timer); waiter.reject(Object.assign(new Error('中继连接已断开'), { code: 'offline' })) }
     this.serverRequests.clear()
     this.uploads.clear()
+    this.clearAttachmentStreams()
   }
 
   async connect() {
@@ -513,6 +566,7 @@ export class RelayBridge {
     for (const waiter of this.serverRequests.values()) { clearTimeout(waiter.timer); waiter.reject(Object.assign(new Error('中继连接已断开'), { code: 'offline' })) }
     this.serverRequests.clear()
     this.uploads.clear()
+    this.clearAttachmentStreams()
     const code = event?.code ?? 1006
     if (this.stopped) return
     if (code === 4003 || code === 4005) {
@@ -551,6 +605,14 @@ export class RelayBridge {
       this.reconnectAttempt = 0
       if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined }
       this.emit()
+      return
+    }
+    if (message.type === 'notify') {
+      if (message.method === 'link.changed' && paramsValidLinkChange(message.params)) {
+        const change = message.params
+        if (change.disabled) this.linkCache.delete(change.sessionId)
+        else if (typeof change.url === 'string') this.linkCache.set(change.sessionId, change)
+      }
       return
     }
     if (message.type === 'response') {
@@ -611,9 +673,10 @@ export class RelayBridge {
   async linkForNotification(sessionId) {
     if (!this.runtime.config.relayEnabled || !this.configuredInstanceId) return undefined
     const cached = this.linkCache.get(sessionId)
-    if (cached?.url) return cached.url
-    if (this.state !== 'connected') return undefined
-    try { const link = await this.ensureLink(sessionId); return link?.url } catch { return undefined }
+    if (this.state === 'connected') {
+      try { const link = await this.ensureLink(sessionId); if (link?.url) return link.url } catch {}
+    }
+    return cached?.url
   }
 
   testUrl() {
@@ -651,7 +714,7 @@ export class RelayBridge {
 
   beginApproval(sessionId, request) {
     const callId = request.callId === undefined ? '' : String(request.callId)
-    const id = `approval:${callId || randomUUID()}`
+    const id = `approval:${randomUUID()}`
     const display = request.displayReason && typeof request.displayReason === 'object'
       ? (request.displayReason.zh ?? request.displayReason.en ?? '') : ''
     const reason = String(display || request.reason || '')
@@ -660,6 +723,7 @@ export class RelayBridge {
       kind: 'approval', id, sessionId, request, resolve: deferred.resolve,
       public: { id, kind: 'approval', toolName: String(request.toolName ?? 'tool'), reason, ...(callId ? { callId } : {}), createdAt: Date.now() },
     }
+    this.attachPendingAbort(sessionId, entry)
     this.pendingOf(sessionId).set(id, entry)
     this.emitPending(sessionId)
     return { id, promise: deferred.promise }
@@ -668,12 +732,13 @@ export class RelayBridge {
   beginQuestion(sessionId, request) {
     const questions = cleanPublicQuestions(Array.isArray(request.questions) ? request.questions : [])
     const callId = request.wait?.callId === undefined ? '' : String(request.wait.callId)
-    const id = `question:${callId || randomUUID()}`
+    const id = `question:${randomUUID()}`
     const deferred = Promise.withResolvers()
     const entry = {
       kind: 'question', id, sessionId, request, resolve: deferred.resolve,
       public: { id, kind: 'question', questions, ...(callId ? { callId } : {}), createdAt: Date.now() },
     }
+    this.attachPendingAbort(sessionId, entry)
     this.pendingOf(sessionId).set(id, entry)
     this.emitPending(sessionId)
     return { id, promise: deferred.promise }
@@ -682,10 +747,27 @@ export class RelayBridge {
   withdrawPending(sessionId, pendingId) {
     const map = this.pending.get(sessionId)
     if (!map || !pendingId) return
-    if (map.delete(pendingId)) {
+    const entry = map.get(pendingId)
+    if (entry && map.delete(pendingId)) {
+      this.detachPendingAbort(entry)
       if (map.size === 0) this.pending.delete(sessionId)
       this.emitPending(sessionId)
     }
+  }
+
+  attachPendingAbort(sessionId, entry) {
+    const signal = entry.request?.signal
+    if (!signal || typeof signal.addEventListener !== 'function') return
+    entry.abortHandler = () => { this.withdrawPending(sessionId, entry.id) }
+    if (signal.aborted) queueMicrotask(entry.abortHandler)
+    else signal.addEventListener('abort', entry.abortHandler, { once: true })
+  }
+
+  detachPendingAbort(entry) {
+    if (entry?.abortHandler && entry.request?.signal?.removeEventListener) {
+      try { entry.request.signal.removeEventListener('abort', entry.abortHandler) } catch {}
+    }
+    if (entry) entry.abortHandler = undefined
   }
 
   hasPending(sessionId) {
@@ -700,6 +782,7 @@ export class RelayBridge {
       const outcome = payload?.outcome ?? payload?.value
       if (outcome !== 'allowed-once' && outcome !== 'rejected') throw Object.assign(new Error('审批结果无效'), { code: 'bad_answer' })
       map.delete(pendingId)
+      this.detachPendingAbort(entry)
       if (map.size === 0) this.pending.delete(sessionId)
       this.emitPending(sessionId)
       entry.resolve(outcome)
@@ -709,6 +792,7 @@ export class RelayBridge {
     const originalQuestions = Array.isArray(entry.request.questions) ? entry.request.questions : []
     if (normalized.answers.length !== originalQuestions.length) throw Object.assign(new Error('问题数量不一致'), { code: 'bad_answer' })
     map.delete(pendingId)
+    this.detachPendingAbort(entry)
     if (map.size === 0) this.pending.delete(sessionId)
     this.emitPending(sessionId)
     entry.resolve(normalized)
@@ -743,17 +827,24 @@ export class RelayBridge {
       case 'upload.begin': {
         const uploadId = String(params.uploadId ?? '')
         if (!/^[a-f0-9-]{36}$/.test(uploadId)) throw Object.assign(new Error('上传编号无效'), { code: 'bad_request' })
+        if (this.uploads.has(uploadId)) throw Object.assign(new Error('上传编号已存在'), { code: 'invalid_state' })
         const size = Number(params.size)
         if (!Number.isSafeInteger(size) || size < 0 || size > 128 * 1024 * 1024) throw Object.assign(new Error('附件大小超出范围'), { code: 'invalid_size' })
+        const active = [...this.uploads.values()].filter(item => !item.consumed)
+        if (active.length >= 30 || active.reduce((sum, item) => sum + item.size, 0) + size > 256 * 1024 * 1024) {
+          throw Object.assign(new Error('待处理附件过多或总量过大'), { code: 'too_large' })
+        }
         this.uploads.set(uploadId, {
           sessionId, kind: params.kind === 'image' ? 'image' : 'file', name: String(params.name ?? 'attachment').slice(0, 180),
           mediaType: String(params.mediaType ?? 'application/octet-stream'), size, chunks: [], bytes: 0, createdAt: Date.now(),
+          consumed: false, finishing: false,
         })
         return { ok: true }
       }
       case 'upload.chunk': {
         const upload = this.uploads.get(String(params.uploadId ?? ''))
         if (!upload || upload.sessionId !== sessionId) throw Object.assign(new Error('上传不存在'), { code: 'not_found' })
+        if (upload.finishing || upload.consumed) throw Object.assign(new Error('上传已结束或正在完成'), { code: 'invalid_state' })
         const chunk = Buffer.from(String(params.data ?? ''), 'base64')
         if (upload.bytes + chunk.length > upload.size) throw Object.assign(new Error('上传超出声明大小'), { code: 'too_large' })
         upload.chunks.push(chunk)
@@ -764,27 +855,47 @@ export class RelayBridge {
         const uploadId = String(params.uploadId ?? '')
         const upload = this.uploads.get(uploadId)
         if (!upload || upload.sessionId !== sessionId) throw Object.assign(new Error('上传不存在'), { code: 'not_found' })
+        if (upload.finishing || upload.consumed) throw Object.assign(new Error('上传已结束或正在完成'), { code: 'invalid_state' })
         if (upload.bytes !== upload.size) throw Object.assign(new Error('上传尚未完成'), { code: 'incomplete' })
         const fileUploads = this.ctx.get('fileUploads')
         if (!fileUploads) throw Object.assign(new Error('DSH 附件服务不可用'), { code: 'unavailable' })
+        upload.finishing = true
         const data = (async function* () { for (const chunk of upload.chunks) yield new Uint8Array(chunk) })()
-        let stored
-        if (upload.kind === 'image') {
-          stored = await fileUploads.uploadImageStream({ sessionId, data, mediaType: upload.mediaType, name: upload.name, signal: AbortSignal.timeout(120_000) })
+        try {
+          let stored
+          if (upload.kind === 'image') {
+            stored = await fileUploads.uploadImageStream({ sessionId, data, mediaType: upload.mediaType, name: upload.name, signal: AbortSignal.timeout(120_000) })
+            upload.receiptId = stored.receiptId
+            upload.chunks = []
+            upload.finishing = false
+            return { receiptId: stored.receiptId, attachment: stored.image, kind: 'image', name: upload.name, mediaType: upload.mediaType }
+          }
+          stored = await fileUploads.uploadStream({ sessionId, data, name: upload.name, signal: AbortSignal.timeout(120_000) })
           upload.receiptId = stored.receiptId
           upload.chunks = []
-          return { receiptId: stored.receiptId, attachment: stored.image, kind: 'image', name: upload.name, mediaType: upload.mediaType }
+          upload.finishing = false
+          return { receiptId: stored.receiptId, attachment: stored.file, kind: 'file', name: stored.file.name ?? upload.name, mediaType: upload.mediaType }
+        } catch (error) {
+          upload.finishing = false
+          throw error
         }
-        stored = await fileUploads.uploadStream({ sessionId, data, name: upload.name, signal: AbortSignal.timeout(120_000) })
-        upload.receiptId = stored.receiptId
-        upload.chunks = []
-        return { receiptId: stored.receiptId, attachment: stored.file, kind: 'file', name: stored.file.name ?? upload.name, mediaType: upload.mediaType }
       }
-      case 'upload.cancel':
+      case 'upload.cancel': {
+        const upload = this.uploads.get(String(params.uploadId ?? ''))
+        if (upload?.finishing) throw Object.assign(new Error('上传正在完成，无法取消'), { code: 'invalid_state' })
         this.uploads.delete(String(params.uploadId ?? ''))
         return { ok: true }
+      }
+      case 'attachment.open':
+        return await this.openAttachment(sessionId, String(params.attachmentId ?? ''), params.kind === 'image' ? 'image' : 'file')
       case 'attachment.read':
-        return await this.readAttachment(sessionId, String(params.attachmentId ?? ''), params.kind === 'image' ? 'image' : 'file')
+        return this.readAttachmentChunk(String(params.streamId ?? ''), Number(params.offset ?? 0))
+      case 'attachment.close': {
+        const stream = this.attachmentStreams.get(String(params.streamId ?? ''))
+        if (stream) clearTimeout(stream.timer)
+        this.attachmentStreams.delete(String(params.streamId ?? ''))
+        return { ok: true }
+      }
       default:
         throw Object.assign(new Error(`未知方法：${method}`), { code: 'unknown_method' })
     }
@@ -800,13 +911,11 @@ export class RelayBridge {
     if (text.trim() !== '') content.push({ type: 'text', text })
     const usedUploads = []
     for (const attachment of attachments) {
-      const upload = this.uploads.get(String(attachment.uploadId ?? ''))
       // The relay sends receiptId (not uploadId); find the matching staged record.
-      const entry = upload ?? [...this.uploads.entries()].find(([, item]) => item.receiptId === attachment.receiptId)?.[1]
-      const receiptId = attachment.receiptId ?? entry?.receiptId
-      if (!receiptId) throw Object.assign(new Error('附件尚未准备完成'), { code: 'invalid_attachment' })
-      content.push({ type: 'file', receiptId })
-      if (entry) usedUploads.push(entry)
+      const entry = [...this.uploads.values()].find(item => item.receiptId === attachment.receiptId && !item.consumed)
+      if (!entry || entry.consumed) throw Object.assign(new Error('附件尚未准备完成或已被使用'), { code: 'invalid_attachment' })
+      content.push({ type: 'file', receiptId: entry.receiptId })
+      usedUploads.push(entry)
     }
     if (content.length === 0) throw Object.assign(new Error('消息不能为空'), { code: 'empty' })
     const controller = this.ctx.get('sessionController')
@@ -820,7 +929,7 @@ export class RelayBridge {
     return { accepted: true }
   }
 
-  async readAttachment(sessionId, attachmentId, kind) {
+  async openAttachment(sessionId, attachmentId, kind) {
     const session = await this.ensureActiveSession(sessionId)
     let ref
     for (const message of session.builder.messageList()) {
@@ -833,21 +942,55 @@ export class RelayBridge {
       }
       if (ref) break
     }
+    if (!ref) {
+      const known = session.knownAttachments.get(attachmentId)
+      if (known) {
+        ref = known.attachment
+        kind = known.type
+      }
+    }
     if (!ref) throw Object.assign(new Error('会话中没有这个附件'), { code: 'not_found' })
     const attachments = this.ctx.get('attachments')
     if (!attachments) throw Object.assign(new Error('DSH 附件服务不可用'), { code: 'unavailable' })
+    let data
+    let mediaType = 'application/octet-stream'
+    let name = ref.name ?? 'attachment'
+    const MAX_ATTACHMENT_BYTES = 128 * 1024 * 1024
     if (kind === 'image') {
       const stored = await attachments.readImage(ref, AbortSignal.timeout(60_000))
-      return { kind: 'image', mediaType: stored.ref.mediaType, name: stored.ref.name ?? ref.name ?? 'image', dataBase64: Buffer.from(stored.data).toString('base64') }
+      data = Buffer.from(stored.data)
+      mediaType = stored.ref.mediaType
+      name = stored.ref.name ?? ref.name ?? 'image'
+    } else {
+      const chunks = []
+      let bytes = 0
+      for await (const chunk of attachments.readFileStream(ref, AbortSignal.timeout(120_000))) {
+        const buffer = Buffer.from(chunk)
+        bytes += buffer.length
+        if (bytes > MAX_ATTACHMENT_BYTES) throw Object.assign(new Error('附件过大，无法在中继页面下载'), { code: 'too_large' })
+        chunks.push(buffer)
+      }
+      data = Buffer.concat(chunks)
     }
-    const chunks = []
-    let bytes = 0
-    for await (const chunk of attachments.readFileStream(ref, AbortSignal.timeout(120_000))) {
-      const buffer = Buffer.from(chunk)
-      bytes += buffer.length
-      if (bytes > 256 * 1024 * 1024) throw Object.assign(new Error('附件过大，无法在中继页面下载'), { code: 'too_large' })
-      chunks.push(buffer)
+    if (data.length > MAX_ATTACHMENT_BYTES) throw Object.assign(new Error('附件过大，无法在中继页面下载'), { code: 'too_large' })
+    const streamId = randomUUID()
+    const timer = setTimeout(() => this.attachmentStreams.delete(streamId), 120_000)
+    timer.unref?.()
+    this.attachmentStreams.set(streamId, { data, kind, mediaType, name, timer })
+    return { streamId, totalBytes: data.length, kind, mediaType, name, chunkSize: 256 * 1024 }
+  }
+
+  readAttachmentChunk(streamId, offset) {
+    const stream = this.attachmentStreams.get(streamId)
+    if (!stream) throw Object.assign(new Error('附件流已过期，请重新下载'), { code: 'not_found' })
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > stream.data.length) {
+      throw Object.assign(new Error('附件读取偏移无效'), { code: 'bad_request' })
     }
-    return { kind: 'file', mediaType: 'application/octet-stream', name: ref.name ?? 'attachment', dataBase64: Buffer.concat(chunks).toString('base64') }
+    const end = Math.min(stream.data.length, offset + 256 * 1024)
+    const chunk = stream.data.subarray(offset, end)
+    return {
+      dataBase64: chunk.toString('base64'), nextOffset: end, done: end >= stream.data.length,
+      totalBytes: stream.data.length, kind: stream.kind, mediaType: stream.mediaType, name: stream.name,
+    }
   }
 }

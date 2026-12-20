@@ -66,7 +66,8 @@ runtime.relay = new RelayBridge(ctx, runtime)
 const relay = runtime.relay
 
 const approval = relay.beginApproval('s1', { toolName: 'bash', callId: 'call-1', reason: 'run command' })
-assert.equal(approval.id, 'approval:call-1')
+assert.match(approval.id, /^approval:[0-9a-f-]{36}$/)
+assert.equal(relay.pendingFor('s1')[0].callId, 'call-1')
 assert.equal(relay.pendingFor('s1')[0].kind, 'approval')
 assert.throws(() => relay.submitAnswer('s1', 'missing', { outcome: 'allowed-once' }), /已经处理|过期|不存在/)
 relay.submitAnswer('s1', approval.id, { outcome: 'allowed-once' })
@@ -84,6 +85,14 @@ assert.throws(() => relay.submitAnswer('s1', question.id, { answers: [{ id: 'q1'
 assert.throws(() => relay.submitAnswer('s1', question.id, { answers: [{ id: 'q1', selected: ['不存在'] }, { id: 'q2', selected: [] }] }), /不存在/)
 relay.submitAnswer('s1', question.id, { answers: [{ id: 'q1', selected: [] }, { id: 'q2', selected: ['一'], custom: ' 补充 ' }] })
 assert.deepEqual(await question.promise, { answers: [{ id: 'q1', selected: [] }, { id: 'q2', selected: ['一'], custom: '补充' }] })
+
+// A withdrawn DSH request disappears instead of leaving a stale blocking card.
+const aborted = new AbortController()
+const cancelledApproval = relay.beginApproval('s1', { toolName: 'bash', callId: 'call-2', reason: 'x', signal: aborted.signal })
+assert.equal(relay.hasPending('s1'), true)
+aborted.abort()
+assert.equal(relay.hasPending('s1'), false)
+assert.throws(() => relay.submitAnswer('s1', cancelledApproval.id, { outcome: 'allowed-once' }), /已经处理|过期|不存在/)
 
 // Runtime wraps both local and remote answer paths; first valid answer wins and
 // the pending entry disappears either way.

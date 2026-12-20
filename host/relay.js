@@ -114,6 +114,7 @@ class RelaySession {
     this.builder = new ViewBuilder()
     this.revision = 0
     this.streamingText = ''
+    this.streamingReasoningText = ''
     this.streamingAttemptId = ''
     this.oldestSeq = null
     this.hasMore = false
@@ -181,7 +182,8 @@ class RelaySession {
     if (stream) {
       this.streamingAttemptId = stream.attemptId
       this.streamingText = stream.text
-      if (this.streamingText) this.builder.running = true
+      this.streamingReasoningText = stream.reasoning || ''
+      if (this.streamingText || this.streamingReasoningText) this.builder.running = true
     }
   }
 
@@ -269,6 +271,7 @@ class RelaySession {
     if (frame.type === 'start') {
       this.streamingAttemptId = String(frame.attemptId ?? '')
       this.streamingText = ''
+      this.streamingReasoningText = ''
       this.scheduleStreaming()
     } else if (frame.type === 'chunk') {
       if (frame.attemptId !== undefined && this.streamingAttemptId && String(frame.attemptId) !== this.streamingAttemptId) return
@@ -276,6 +279,11 @@ class RelaySession {
       if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') {
         this.streamingText += chunk.text
         if (this.streamingText.length > MAX_MESSAGE_TEXT) this.streamingText = this.streamingText.slice(-MAX_MESSAGE_TEXT)
+        this.builder.running = true
+        this.scheduleStreaming()
+      } else if (chunk?.type === 'reasoning-delta' && typeof chunk.text === 'string') {
+        this.streamingReasoningText += chunk.text
+        if (this.streamingReasoningText.length > MAX_MESSAGE_TEXT) this.streamingReasoningText = this.streamingReasoningText.slice(-MAX_MESSAGE_TEXT)
         this.builder.running = true
         this.scheduleStreaming()
       }
@@ -290,7 +298,9 @@ class RelaySession {
       this.streamTimer = undefined
       if (!this.disposed) this.bridge.notify('session.streaming', {
         sessionId: this.sessionId,
-        streaming: this.streamingText === '' ? null : { attemptId: this.streamingAttemptId, text: this.streamingText },
+        streaming: this.streamingText === '' && this.streamingReasoningText === ''
+          ? null
+          : { attemptId: this.streamingAttemptId, text: this.streamingText, reasoning: this.streamingReasoningText },
       })
     }, 55)
     this.streamTimer.unref?.()
@@ -298,6 +308,7 @@ class RelaySession {
 
   clearStreaming() {
     this.streamingText = ''
+    this.streamingReasoningText = ''
     this.streamingAttemptId = ''
     if (this.streamTimer) { clearTimeout(this.streamTimer); this.streamTimer = undefined }
     this.bridge.notify('session.streaming', { sessionId: this.sessionId, streaming: null })
@@ -310,6 +321,7 @@ class RelaySession {
       revision: this.revision,
       running: this.builder.running,
       streamingText: this.streamingText,
+      streamingReasoningText: this.streamingReasoningText,
       messages: this.builder.messageList(),
       queue: this.builder.queueList(),
       todos: this.builder.todoList(),

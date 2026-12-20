@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict'
 import { resolveConfig } from '../host/config.js'
-import { ViewBuilder, normalizeBlocks, streamingFromBaseline } from '../host/relay-view.js'
+import { ViewBuilder, normalizeBlocks, streamingFromBaseline, displayReasoningText } from '../host/relay-view.js'
 import { RelayBridge } from '../host/relay.js'
 import { BarkReminderRuntime } from '../host/runtime.js'
 import { createRelayStats, applyStatsProjections, applyStatsChanges, relayStatsView } from '../host/relay-stats.js'
@@ -19,14 +19,15 @@ const deferred = () => {
 }
 
 // Visible view normalization: user/assistant text, tools, and errors are kept;
-// system prompts and hidden reasoning never become relay messages.
+// System prompts never become relay messages; reasoning travels as its own
+// block so the relay page can render a collapsible thought section.
 const builder = new ViewBuilder()
 const event = (seq, type, data) => ({ type: 'event', event: { type, seq, time: seq, data } })
 builder.applyRecords([
   event(1, 'system/message', { message: { role: 'system', content: [{ type: 'text', text: 'SECRET SYSTEM' }] } }),
   event(2, 'turn/start', { turn: 1 }),
   event(3, 'user/message', { role: 'user', content: [{ type: 'text', text: '你好' }, { type: 'image', attachment: { attachmentId: 'sha256:img', mediaType: 'image/png', width: 10, height: 10, bytes: 12, name: 'a.png' } }] }),
-  event(4, 'assistant/message', { message: { role: 'assistant', content: [{ type: 'reasoning', text: 'HIDDEN' }, { type: 'text', text: '回答' }, { type: 'tool-call', id: 'c1', name: 'bash', arguments: '{}' }] } }),
+  event(4, 'assistant/message', { message: { role: 'assistant', content: [{ type: 'reasoning', text: '先看代码再回答' }, { type: 'text', text: '回答' }, { type: 'tool-call', id: 'c1', name: 'bash', arguments: '{}' }] } }),
   event(5, 'tool/call', { callId: 'c1', name: 'bash', arguments: '{"command":"echo hi"}' }),
   event(6, 'tool/result', { callId: 'c1', message: { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'hi' }] } }),
   event(7, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
@@ -35,15 +36,20 @@ const view = builder.messageList()
 assert.equal(view.length, 3)
 assert.deepEqual(view[0].blocks[0], { type: 'text', text: '你好' })
 assert.equal(view[0].blocks[1].type, 'image')
-assert.equal(view[1].blocks.length, 1)
-assert.equal(view[1].blocks[0].text, '回答')
+assert.equal(view[1].blocks.length, 2)
+assert.equal(view[1].blocks[0].type, 'reasoning')
+assert.equal(view[1].blocks[0].text, '先看代码再回答')
+assert.equal(view[1].blocks[1].text, '回答')
 assert.equal(view[2].name, 'bash')
 assert.equal(view[2].result, 'hi')
 assert.ok(!JSON.stringify(view).includes('SECRET SYSTEM'))
-assert.ok(!JSON.stringify(view).includes('HIDDEN'))
+assert.ok(JSON.stringify(view).includes('先看代码再回答'))
+assert.equal(displayReasoningText('<signature>sig</signature>\n可见思考'), '可见思考')
+assert.equal(displayReasoningText('<signature>sig'), '')
+assert.deepEqual(normalizeBlocks([{ type: 'reasoning', text: '<signature>abc</signature>\n可见思考' }]), [{ type: 'reasoning', text: '可见思考' }])
 assert.equal(builder.running, false)
 assert.deepEqual(normalizeBlocks([{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }]), [{ type: 'text', text: 'ab' }])
-assert.deepEqual(streamingFromBaseline({ activeAttempt: { attemptId: 'a', stream: [{ chunk: { type: 'text-delta', text: 'he' } }, { chunk: { type: 'reasoning-delta', text: 'x' } }, { chunk: { type: 'text-delta', text: 'llo' } }] } }), { attemptId: 'a', text: 'hello' })
+assert.deepEqual(streamingFromBaseline({ activeAttempt: { attemptId: 'a', stream: [{ chunk: { type: 'text-delta', text: 'he' } }, { chunk: { type: 'reasoning-delta', text: 'x' } }, { chunk: { type: 'text-delta', text: 'llo' } }] } }), { attemptId: 'a', text: 'hello', reasoning: 'x' })
 
 // Injected context stays distinct from human input, while queue and todo
 // projections drive the live relay docks.

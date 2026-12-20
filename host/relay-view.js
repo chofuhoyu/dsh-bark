@@ -1,8 +1,8 @@
 /**
  * Normalize DSH Session wire events into the small, DSH-independent view the
  * relay page renders. This keeps the visible conversation, source-attributed
- * context disclosures, tool activity, pending inbox and TODO projection;
- * system prompts, reasoning blocks and internal metadata stay inside DSH.
+ * context disclosures, reasoning blocks, tool activity, pending inbox and TODO
+ * projection; system prompts and internal metadata stay inside DSH.
  */
 
 const MAX_TOOL_ARGUMENTS = 12_000
@@ -24,6 +24,26 @@ function shortText(value, limit = MAX_CONTEXT_LABEL) {
   if (typeof value !== 'string') return ''
   const text = value.replace(/\s+/g, ' ').trim()
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
+}
+
+/**
+ * Mirror DSH's display treatment for reasoning: provider-issued signature
+ * wrappers stay hidden while the human-readable text is kept.
+ */
+export function displayReasoningText(value) {
+  const text = typeof value === 'string' ? value : ''
+  if (text[0] !== '<') return text
+  if ('<signature>'.startsWith(text)) return ''
+  if (!text.startsWith('<signature>')) return text
+  const end = text.indexOf('</signature>', '<signature>'.length)
+  if (end === -1) return ''
+  let start = end + '</signature>'.length
+  while (start < text.length) {
+    if (text[start] === '\n') start += 1
+    else if (text[start] === '\r' && text[start + 1] === '\n') start += 2
+    else break
+  }
+  return text.slice(start)
 }
 
 /**
@@ -118,6 +138,12 @@ export function normalizeBlocks(content) {
     if (!block || typeof block !== 'object') continue
     if (block.type === 'text' && typeof block.text === 'string') {
       text += block.text
+      continue
+    }
+    if (block.type === 'reasoning' && typeof block.text === 'string') {
+      flushText()
+      const visible = displayReasoningText(block.text)
+      if (visible.trim() !== '') blocks.push({ type: 'reasoning', text: clip(visible, MAX_MESSAGE_TEXT) })
       continue
     }
     if (block.type === 'image' && block.attachment && typeof block.attachment === 'object') {
@@ -319,14 +345,16 @@ export function titleFromProjections(projections) {
   return typeof value === 'string' ? value : ''
 }
 
-/** Collect any in-progress assistant text from a follow snapshot baseline. */
+/** Collect any in-progress assistant text and reasoning from a follow snapshot baseline. */
 export function streamingFromBaseline(baseline) {
   const attempt = baseline?.activeAttempt
   if (!attempt || !Array.isArray(attempt.stream)) return null
   let text = ''
+  let reasoning = ''
   for (const entry of attempt.stream) {
     const chunk = entry?.chunk
     if (chunk?.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+    else if (chunk?.type === 'reasoning-delta' && typeof chunk.text === 'string') reasoning += chunk.text
   }
-  return { attemptId: String(attempt.attemptId ?? ''), text }
+  return { attemptId: String(attempt.attemptId ?? ''), text, reasoning }
 }

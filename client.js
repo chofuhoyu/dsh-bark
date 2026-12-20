@@ -594,12 +594,10 @@ window.__ModuleLoader__.load({
 .bark-relay-tip { position:fixed; z-index:1100; left:0; top:0; display:inline-flex; align-items:safe center; width:max-content; max-width:min(280px, calc(100vw - 24px)); max-height:calc(100vh - 24px); box-sizing:border-box; overflow:auto; padding:3px 7px; border:0; border-radius:var(--dsw-radius-sm); background:var(--dsw-alias-tooltip-bg); color:var(--dsw-alias-tooltip-label); font-size:13px; line-height:20px; white-space:pre-line; overflow-wrap:break-word; pointer-events:none; animation:bark-relay-tip-in 150ms var(--ds-ease-in-out); }
 @keyframes bark-relay-tip-in { from { opacity:0; } }
 @media (prefers-reduced-motion: reduce) { .bark-relay-tip { animation:none; } }
-.bark-relay-panel .bark-relay-copy { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; gap:4px; width:auto; min-width:32px; height:32px; padding:0 7px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); color:var(--dsw-alias-label-secondary); }
+.bark-relay-panel .bark-relay-copy { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; padding:0; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); color:var(--dsw-alias-label-secondary); }
 .bark-relay-copy svg { display:block; }
 .bark-relay-panel .bark-relay-copy:hover:not(:disabled) { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
-.bark-relay-panel .bark-relay-copy.is-copied { color:var(--dsw-alias-state-success-primary); border-color:color-mix(in srgb, var(--dsw-alias-state-success-primary) 38%, transparent); animation:bark-relay-copy-pop 240ms ease; }
-.bark-relay-copy-label { font-size:11px; line-height:1; white-space:nowrap; }
-@keyframes bark-relay-copy-pop { 0% { transform:scale(0.92); } 60% { transform:scale(1.04); } 100% { transform:scale(1); } }
+.bark-relay-panel .bark-relay-copy.is-copied { color:var(--dsw-alias-state-success-primary); border-color:color-mix(in srgb, var(--dsw-alias-state-success-primary) 38%, transparent); }
 .bark-relay-panel { display:flex; flex-direction:column; gap:8px; padding:4px 12px 10px; }
 .bark-relay-panel-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .bark-relay-panel-copy { min-width:0; flex:1; }
@@ -1267,7 +1265,7 @@ window.__ModuleLoader__.load({
                   type: 'button', className: `bark-btn small bark-relay-copy${copyState === 'copied' ? ' is-copied' : ''}`,
                   onClick: copy, 'aria-label': copyState === 'copied' ? t('relay.copied') : t('relay.copy'),
                   title: copyState === 'copied' ? t('relay.copied') : t('relay.copy'),
-                }, copyState === 'copied' ? h(React.Fragment, null, checkIcon, h('span', { className: 'bark-relay-copy-label' }, t('relay.copied'))) : copyIcon)))
+                }, copyState === 'copied' ? checkIcon : copyIcon)))
             : info.cls === 'connected'
               ? h('p', { className: 'bark-relay-panel-desc' }, t('relay.panelNoLink'))
               : null,

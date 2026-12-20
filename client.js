@@ -246,6 +246,8 @@ window.__ModuleLoader__.load({
       'relay.lastSync': 'Connection status updates automatically.',
       'relay.lastConnected': 'Last connected',
       'relay.linkForSession': 'Anyone with this link can view this session and interact with it while this DSH is online.',
+      'relay.panelMore': 'More',
+      'relay.panelRefresh': 'Refresh relay status',
       'relay.loading': 'Loading relay status…',
     }
 
@@ -464,6 +466,8 @@ window.__ModuleLoader__.load({
       'relay.lastSync': '连接状态会自动更新。',
       'relay.lastConnected': '最近连接',
       'relay.linkForSession': '拿到链接的人都可以查看此会话并与 AI 交互，前提是当前 DSH 在线。',
+      'relay.panelMore': '更多',
+      'relay.panelRefresh': '刷新中继状态',
       'relay.loading': '正在读取中继状态…',
     }
 
@@ -580,12 +584,27 @@ window.__ModuleLoader__.load({
 .bark-relay-error { color:var(--dsw-alias-state-error-primary); font-size:12px; line-height:18px; }
 .bark-relay-linkbox { display:flex; align-items:center; gap:6px; padding:8px 10px; border:0.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-1); }
 .bark-relay-linkbox code { flex:1; min-width:0; font-size:12px; line-height:18px; word-break:break-all; color:var(--dsw-alias-label-primary); }
-.bark-relay-panel { display:flex; flex-direction:column; gap:8px; padding:2px 0 12px; }
-.bark-relay-panel-row { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.bark-relay-panel { display:flex; flex-direction:column; gap:10px; padding:4px 12px 14px; }
+.bark-relay-panel-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .bark-relay-panel-copy { min-width:0; flex:1; }
 .bark-relay-panel-title { font-size:13px; line-height:20px; font-weight:500; }
 .bark-relay-panel-desc { margin:2px 0 0; font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); }
 .bark-relay-panel-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.bark-relay-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dsw-alias-label-tertiary); font-size:12px; font-weight:400; }
+.bark-relay-refresh { flex:0 0 auto; width:28px; padding:0; color:var(--dsw-alias-label-tertiary); }
+.bark-relay-refresh svg { display:block; }
+.bark-relay-panel-empty { display:flex; flex-direction:column; align-items:flex-start; gap:4px; }
+.bark-relay-panel-empty .bark-relay-panel-desc { margin:0; }
+.bark-relay-panel .bark-relay-panel-actions { margin-top:0; }
+.bark-relay-panel .bark-relay-meta { grid-template-columns:minmax(0,1fr); gap:7px; padding:0; }
+.bark-relay-meta dt, .bark-relay-meta dd { margin:0; }
+.bark-relay-more { display:flex; flex-direction:column; gap:2px; padding-top:8px; border-top:0.5px solid var(--dsw-alias-border-l1); }
+.bark-relay-more > summary { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:2px 0; color:var(--dsw-alias-label-tertiary); font-size:12px; line-height:18px; cursor:pointer; list-style:none; }
+.bark-relay-more > summary::-webkit-details-marker { display:none; }
+.bark-relay-more > summary:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px; border-radius:var(--dsw-radius-sm); }
+.bark-relay-more-caret { display:inline-block; transition:transform 120ms ease; }
+.bark-relay-more[open] .bark-relay-more-caret { transform:rotate(180deg); }
+.bark-relay-more-body { display:flex; flex-direction:column; gap:10px; padding-top:6px; }
 .bark-btn-link { color:var(--dsw-alias-label-primary); text-decoration:none; }
 @media (max-width: 620px) {
   .bark-tiles { grid-template-columns:1fr; }
@@ -1041,6 +1060,25 @@ window.__ModuleLoader__.load({
 
       const state = status?.state ?? 'unpaired'
       const info = relayStatusInfo(status, t)
+      const configured = typeof status?.instanceId === 'string' && status.instanceId !== ''
+      const adminUrl = `${String(status?.relayUrl || 'https://bark.ryohai.fun').replace(/\/+$/, '')}/`
+      const refreshIcon = h('svg', { viewBox: '0 0 24 24', width: 15, height: 15, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+        h('path', { d: 'M20 11a8 8 0 0 0-14.8-4M4 4v4h4M4 13a8 8 0 0 0 14.8 4M20 20v-4h-4' }))
+      const meta = configured
+        ? h('dl', { className: 'bark-relay-meta' },
+          h('div', null,
+            h('dt', { className: 'bark-relay-meta-label' }, t('relay.label')),
+            h('dd', { className: 'bark-relay-meta-value' }, status.label || '—')),
+          h('div', null,
+            h('dt', { className: 'bark-relay-meta-label' }, t('relay.instanceId')),
+            h('dd', null, h('code', { className: 'bark-relay-meta-value' }, status.instanceId))),
+          h('div', null,
+            h('dt', { className: 'bark-relay-meta-label' }, t('relay.url')),
+            h('dd', { className: 'bark-relay-meta-value' }, status.relayUrl)),
+          h('div', null,
+            h('dt', { className: 'bark-relay-meta-label' }, t('relay.lastConnected')),
+            h('dd', { className: 'bark-relay-meta-value' }, status.lastConnectedAt ? new Date(status.lastConnectedAt).toLocaleString() : '—')))
+        : null
       return h(React.Fragment, null,
         h('style', { dangerouslySetInnerHTML: { __html: CSS } }),
         h('div', { className: 'bark-relay-panel' },
@@ -1048,11 +1086,13 @@ window.__ModuleLoader__.load({
             h('div', { className: 'bark-relay-panel-copy' },
               h('div', { className: 'bark-relay-status' },
                 h('span', { className: `bark-relay-dot ${info.cls}`, 'aria-hidden': true }),
-                h('span', null, status === undefined ? t('relay.loading') : info.label)),
-              status?.instanceId ? h('p', { className: 'bark-relay-panel-desc' }, `${status.label || 'DSH'} · ${status.instanceId}`) : null),
-            h('button', { type: 'button', className: 'bark-btn small', onClick: () => { void load() }, 'aria-label': 'Refresh' }, '↻')),
+                h('span', null, status === undefined ? t('relay.loading') : info.label),
+                status?.label ? h('span', { className: 'bark-relay-name', title: status.label }, status.label) : null)),
+            h('button', { type: 'button', className: 'bark-btn small bark-relay-refresh', onClick: () => { void load() }, 'aria-label': t('relay.panelRefresh'), title: t('relay.panelRefresh') }, refreshIcon)),
           state === 'unpaired'
-            ? h('p', { className: 'bark-relay-panel-desc' }, t('relay.panelUnpaired'))
+            ? h('div', { className: 'bark-relay-panel-empty' },
+              h('p', { className: 'bark-relay-panel-desc' }, t('relay.panelUnpaired')),
+              h('a', { className: 'bark-btn small bark-btn-link', href: adminUrl, target: '_blank', rel: 'noopener noreferrer' }, t('relay.admin')))
             : null,
           status?.lastError && state !== 'connected'
             ? h('div', { className: 'bark-relay-error' }, status.lastError)
@@ -1064,17 +1104,29 @@ window.__ModuleLoader__.load({
             : null,
           link?.url
             ? h(React.Fragment, null,
-              h('span', { className: 'bark-relay-meta-label' }, t('relay.panelLink')),
               h('div', { className: 'bark-relay-linkbox' },
                 h('code', null, link.url),
                 h('button', { type: 'button', className: 'bark-btn small', onClick: copy }, copyState === 'copied' ? t('relay.copied') : t('relay.copy'))),
               h('div', { className: 'bark-relay-panel-actions' },
-                h('a', { className: 'bark-btn small bark-btn-link', href: link.url, target: '_blank', rel: 'noopener noreferrer' }, t('relay.open')),
-                h('button', { type: 'button', className: 'bark-btn small', disabled: busy || state !== 'connected', onClick: reset }, resetArmed ? t('relay.resetConfirm') : t('relay.reset'))),
-              h('p', { className: 'bark-relay-panel-desc' }, t('relay.linkForSession')))
+                h('a', { className: 'bark-btn small bark-btn-link', href: link.url, target: '_blank', rel: 'noopener noreferrer' }, t('relay.open'))))
             : info.cls === 'connected'
               ? h('p', { className: 'bark-relay-panel-desc' }, t('relay.panelNoLink'))
-              : null))
+              : null,
+          configured
+            ? h('details', { className: 'bark-relay-more' },
+              h('summary', null,
+                h('span', null, t('relay.panelMore')),
+                h('span', { className: 'bark-relay-more-caret', 'aria-hidden': true }, '▾')),
+              h('div', { className: 'bark-relay-more-body' },
+                meta,
+                link?.url
+                  ? h(React.Fragment, null,
+                    h('div', { className: 'bark-relay-panel-actions' },
+                      h('button', { type: 'button', className: 'bark-btn small', disabled: busy || state !== 'connected', onClick: reset }, resetArmed ? t('relay.resetConfirm') : t('relay.reset'))),
+                    h('p', { className: 'bark-relay-panel-desc' }, t('relay.linkForSession')))
+                  : null,
+                h('a', { className: 'bark-btn small bark-btn-link', href: adminUrl, target: '_blank', rel: 'noopener noreferrer' }, t('relay.admin'))))
+            : null))
     }
 
     /** The settings page. */

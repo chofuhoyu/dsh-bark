@@ -137,6 +137,8 @@ assert.deepEqual(relayStatsView(stats).usage, { uncachedInputTokens: 0, outputTo
 // Pending answer validation mirrors the native DSH skip result `{ selected: [] }`.
 const credentials = new Map()
 const controllerCalls = []
+const permissionCalls = []
+const modelCalls = []
 const catalogSummaries = [
   { sessionId: 'catalog-active', updatedAt: 500, running: true, blank: false, agentAvailable: true, projections: { kind: 'cached', asOfSeq: 1, values: { title: '活跃会话' } } },
   { sessionId: 'catalog-blank', updatedAt: 400, running: false, blank: true, agentAvailable: false, projections: { kind: 'cached', asOfSeq: 2, values: { title: null } } },
@@ -155,8 +157,62 @@ const controllerStub = {
   async list() { controllerCalls.push({ kind: 'list' }); return { items: catalogSummaries } },
   async create(request) {
     controllerCalls.push({ kind: 'create', request })
-    assert.equal(request.workspaceId, 'ws-empty')
     return { sessionId: 'catalog-created', agentPreset: 'default' }
+  },
+  async selectModel(request) {
+    controllerCalls.push({ kind: 'selectModel', request })
+    return { selected: { provider: request.provider, model: request.model, ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}) } }
+  },
+}
+const permissionPresetsStub = {
+  catalog() {
+    return {
+      options: [
+        { value: 'read-only', name: 'read-only' },
+        { value: 'workspace-write', name: 'workspace-write' },
+        { value: 'danger-full-access', name: 'danger-full-access' },
+        { value: 'auto', name: 'auto', description: 'Auto review' },
+        { value: 'custom', name: 'custom' },
+      ],
+      defaultPreset: 'workspace-write',
+    }
+  },
+  async setPreset(request) {
+    permissionCalls.push(request)
+    return { currentValue: request.preset }
+  },
+}
+const modelControllerStub = {
+  async catalog() {
+    return {
+      default: { provider: 'deepseek-account', model: 'deepseek-chat', reasoningEffort: 'high' },
+      routableProviders: ['deepseek-account'],
+      groups: [{
+        id: 'deepseek-account',
+        name: 'DeepSeek Account',
+        models: [{
+          id: 'deepseek-chat',
+          name: 'DeepSeek Chat',
+          description: 'General model',
+          badge: { text: { zh: '推荐', en: 'Recommended' }, tone: 'info' },
+          reasoning: {
+            defaultEffort: 'high',
+            efforts: [
+              { id: 'low', name: 'Low' },
+              { id: 'high', name: 'High' },
+            ],
+          },
+        }],
+      }],
+      failures: [{ id: 'broken-provider', name: 'Broken', message: 'credential missing' }],
+    }
+  },
+}
+const llmStub = {
+  async resolveCallConfig(config) {
+    modelCalls.push(config)
+    if (config.model === 'missing-model') throw new Error('unknown model')
+    return config
   },
 }
 const workspaceRegistryStub = {
@@ -176,6 +232,9 @@ const ctx = {
     }
     if (name === 'sessionController') return controllerStub
     if (name === 'workspaceRegistry') return workspaceRegistryStub
+    if (name === 'permissionPresets') return permissionPresetsStub
+    if (name === 'modelController') return modelControllerStub
+    if (name === 'llm') return llmStub
     return undefined
   },
   fiber: undefined,
@@ -196,10 +255,77 @@ assert.deepEqual(catalog.otherSessions.map(item => item.sessionId), ['catalog-ot
 assert.equal(catalog.otherSessions[0].title, '其他会话')
 assert.ok(!JSON.stringify(catalog).includes('catalog-archived'))
 assert.ok(!JSON.stringify(catalog).includes('catalog-subagent'))
+assert.deepEqual(catalog.createOptions.permission, {
+  options: [
+    { value: 'read-only', name: 'read-only' },
+    { value: 'workspace-write', name: 'workspace-write' },
+    { value: 'danger-full-access', name: 'danger-full-access' },
+    { value: 'auto', name: 'auto', description: 'Auto review' },
+  ],
+  defaultPreset: 'workspace-write',
+})
+assert.deepEqual(catalog.createOptions.models, {
+  default: { provider: 'deepseek-account', model: 'deepseek-chat', reasoningEffort: 'high' },
+  groups: [{
+    id: 'deepseek-account',
+    name: 'DeepSeek Account',
+    models: [{
+      id: 'deepseek-chat',
+      name: 'DeepSeek Chat',
+      description: 'General model',
+      badge: { text: '推荐', tone: 'info' },
+      reasoning: {
+        efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
+        defaultEffort: 'high',
+      },
+    }],
+  }],
+  failures: [{ id: 'broken-provider', name: 'Broken', message: 'credential missing' }],
+})
 const createdCatalogSession = await relay.handleServerRequest('session.create', { workspaceId: 'ws-empty' })
 assert.deepEqual(createdCatalogSession, { sessionId: 'catalog-created', title: '', agentPreset: 'default' })
-const createCall = controllerCalls.findLast(call => call.kind === 'create')
+let createCall = controllerCalls.findLast(call => call.kind === 'create')
 assert.deepEqual(createCall.request, { workspaceId: 'ws-empty' })
+assert.equal(permissionCalls.length, 0)
+assert.equal(controllerCalls.filter(call => call.kind === 'selectModel').length, 0)
+
+// New relay clients can choose a permission preset and model while creating;
+// both are validated before any session is made and then applied through DSH.
+const configuredCatalogSession = await relay.handleServerRequest('session.create', {
+  workspaceId: 'ws-main',
+  permissionPreset: 'auto',
+  model: { provider: 'deepseek-account', model: 'deepseek-chat', reasoningEffort: 'high' },
+})
+assert.deepEqual(configuredCatalogSession, {
+  sessionId: 'catalog-created',
+  title: '',
+  agentPreset: 'default',
+  permissionPreset: 'auto',
+  model: { provider: 'deepseek-account', model: 'deepseek-chat', reasoningEffort: 'high' },
+})
+createCall = controllerCalls.findLast(call => call.kind === 'create')
+assert.deepEqual(createCall.request, { workspaceId: 'ws-main' })
+assert.deepEqual(permissionCalls, [{ sessionId: 'catalog-created', preset: 'auto' }])
+assert.deepEqual(controllerCalls.findLast(call => call.kind === 'selectModel').request, {
+  sessionId: 'catalog-created',
+  provider: 'deepseek-account',
+  model: 'deepseek-chat',
+  reasoningEffort: 'high',
+})
+assert.deepEqual(modelCalls.at(-1), { provider: 'deepseek-account', model: 'deepseek-chat', reasoningEffort: 'high' })
+const createsBeforeInvalid = controllerCalls.filter(call => call.kind === 'create').length
+await assert.rejects(
+  () => relay.handleServerRequest('session.create', { workspaceId: 'ws-main', permissionPreset: 'auto-missing' }),
+  /审查模式不可用/,
+)
+await assert.rejects(
+  () => relay.handleServerRequest('session.create', {
+    workspaceId: 'ws-main',
+    model: { provider: 'deepseek-account', model: 'missing-model' },
+  }),
+  /模型不可用/,
+)
+assert.equal(controllerCalls.filter(call => call.kind === 'create').length, createsBeforeInvalid)
 await assert.rejects(() => relay.handleServerRequest('session.create', { workspaceId: 'ws-missing' }), /工作区不存在/)
 await assert.rejects(() => relay.handleServerRequest('session.create', {}), /缺少工作区 ID/)
 

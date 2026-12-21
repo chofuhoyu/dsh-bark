@@ -60,6 +60,122 @@ function requestId() {
   return randomUUID()
 }
 
+function trimmedText(value, max = 200) {
+  return typeof value === 'string' ? value.trim().slice(0, max) : ''
+}
+
+function localizedLabel(value, max = 80) {
+  if (typeof value === 'string') return value.trim().slice(0, max)
+  if (!value || typeof value !== 'object') return ''
+  for (const key of ['zh', 'en']) {
+    if (typeof value[key] === 'string' && value[key].trim() !== '') return value[key].trim().slice(0, max)
+  }
+  for (const item of Object.values(value)) {
+    if (typeof item === 'string' && item.trim() !== '') return item.trim().slice(0, max)
+  }
+  return ''
+}
+
+function normalizePermissionCatalog(catalog) {
+  const options = []
+  for (const option of Array.isArray(catalog?.options) ? catalog.options : []) {
+    if (options.length >= 20) break
+    const value = trimmedText(option?.value ?? option?.id, 80)
+    if (!value || value === 'custom' || options.some(item => item.value === value)) continue
+    const name = trimmedText(option?.name, 120) || value
+    const description = trimmedText(option?.description, 500)
+    options.push({ value, name, ...(description ? { description } : {}) })
+  }
+  const rawDefault = trimmedText(catalog?.defaultPreset, 80)
+  return {
+    options,
+    defaultPreset: options.some(item => item.value === rawDefault) ? rawDefault : (options[0]?.value ?? ''),
+  }
+}
+
+function modelSelection(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const provider = trimmedText(value.provider, 160)
+  const model = trimmedText(value.model, 200)
+  if (!provider || !model) return null
+  const reasoningEffort = trimmedText(value.reasoningEffort, 80)
+  return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
+}
+
+function normalizeModelCatalog(catalog) {
+  const groups = []
+  const failures = []
+  let modelCount = 0
+  for (const group of Array.isArray(catalog?.groups) ? catalog.groups : []) {
+    if (groups.length >= 30 || modelCount >= 400) break
+    const id = trimmedText(group?.id, 160)
+    if (!id) continue
+    const models = []
+    for (const model of Array.isArray(group?.models) ? group.models : []) {
+      if (models.length >= 200 || modelCount >= 400) break
+      const modelId = trimmedText(model?.id, 200)
+      if (!modelId || models.some(item => item.id === modelId)) continue
+      const item = { id: modelId, name: trimmedText(model?.name, 200) || modelId }
+      const description = trimmedText(model?.description, 500)
+      if (description) item.description = description
+      const badgeText = localizedLabel(model?.badge?.text)
+      if (badgeText) {
+        const badgeTone = ['neutral', 'info', 'success', 'warning'].includes(model?.badge?.tone) ? model.badge.tone : 'neutral'
+        item.badge = { text: badgeText, tone: badgeTone }
+      }
+      const reasoning = model?.reasoning
+      if (reasoning && Array.isArray(reasoning.efforts)) {
+        const efforts = []
+        const seen = new Set()
+        for (const effort of reasoning.efforts) {
+          if (efforts.length >= 20) break
+          const effortId = trimmedText(effort?.id, 80)
+          if (!effortId || seen.has(effortId)) continue
+          seen.add(effortId)
+          const effortName = trimmedText(effort?.name, 120) || effortId
+          const effortDescription = trimmedText(effort?.description, 300)
+          efforts.push({ id: effortId, name: effortName, ...(effortDescription ? { description: effortDescription } : {}) })
+        }
+        if (efforts.length > 0) {
+          const defaultEffort = trimmedText(reasoning.defaultEffort, 80)
+          item.reasoning = {
+            efforts,
+            ...(efforts.some(effort => effort.id === defaultEffort) ? { defaultEffort } : {}),
+          }
+        }
+      }
+      models.push(item)
+      modelCount += 1
+    }
+    if (models.length > 0) groups.push({ id, name: trimmedText(group?.name, 160) || id, models })
+  }
+  for (const failure of Array.isArray(catalog?.failures) ? catalog.failures : []) {
+    if (failures.length >= 20) break
+    const id = trimmedText(failure?.id, 160)
+    if (!id) continue
+    failures.push({
+      id,
+      name: trimmedText(failure?.name, 160) || id,
+      message: trimmedText(failure?.message, 500),
+    })
+  }
+  const selected = modelSelection(catalog?.default)
+  return { ...(selected ? { default: selected } : {}), groups, failures }
+}
+
+function requestedModelSelection(value) {
+  if (value === undefined || value === null || value === '') return null
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw Object.assign(new Error('模型选择格式不正确'), { code: 'bad_request' })
+  }
+  const selected = modelSelection(value)
+  if (!selected) throw Object.assign(new Error('请选择完整的模型'), { code: 'bad_request' })
+  if (value.reasoningEffort !== undefined && value.reasoningEffort !== null && typeof value.reasoningEffort !== 'string') {
+    throw Object.assign(new Error('推理强度格式不正确'), { code: 'bad_request' })
+  }
+  return selected
+}
+
 function cleanPublicQuestions(questions) {
   return questions.slice(0, MAX_PENDING_QUESTIONS).map((question) => ({
     id: String(question.id),
@@ -1094,7 +1210,32 @@ export class RelayBridge {
       otherSessions.push(this.catalogSession(sid, summary))
     }
     otherSessions.sort((left, right) => right.updatedAt - left.updatedAt)
-    return { workspaces, otherSessions: otherSessions.slice(0, 200) }
+    return {
+      workspaces,
+      otherSessions: otherSessions.slice(0, 200),
+      createOptions: await this.createOptions(),
+    }
+  }
+
+  async createOptions() {
+    const result = {}
+    const permissions = this.ctx.get('permissionPresets')
+    if (permissions && typeof permissions.catalog === 'function') {
+      try {
+        result.permission = normalizePermissionCatalog(permissions.catalog())
+      } catch (error) {
+        this.ctx.logger.warn(`bark: could not read permission presets: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    const models = this.ctx.get('modelController')
+    if (models && typeof models.catalog === 'function') {
+      try {
+        result.models = normalizeModelCatalog(await models.catalog())
+      } catch (error) {
+        this.ctx.logger.warn(`bark: could not read model catalog: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    return result
   }
 
   async createSession(params) {
@@ -1108,13 +1249,55 @@ export class RelayBridge {
     if (registry && typeof registry.get === 'function' && !registry.get(workspaceId)) {
       throw Object.assign(new Error('工作区不存在'), { code: 'not_found' })
     }
+    const permissionPreset = trimmedText(params.permissionPreset, 80)
+    let permissions
+    if (permissionPreset) {
+      permissions = this.ctx.get('permissionPresets')
+      if (!permissions || typeof permissions.catalog !== 'function' || typeof permissions.setPreset !== 'function') {
+        throw Object.assign(new Error('DSH 当前不支持选择审查模式'), { code: 'unavailable' })
+      }
+      const available = normalizePermissionCatalog(permissions.catalog())
+      if (!available.options.some(option => option.value === permissionPreset)) {
+        throw Object.assign(new Error(`审查模式不可用：${permissionPreset}`), { code: 'bad_request' })
+      }
+    }
+    const model = requestedModelSelection(params.model)
+    if (model) {
+      if (typeof controller.selectModel !== 'function') {
+        throw Object.assign(new Error('DSH 当前不支持选择模型'), { code: 'unavailable' })
+      }
+      const llm = this.ctx.get('llm')
+      if (llm && typeof llm.resolveCallConfig === 'function') {
+        try {
+          await llm.resolveCallConfig(model)
+        } catch (error) {
+          throw Object.assign(new Error(`模型不可用：${error instanceof Error ? error.message : String(error)}`), { code: 'bad_request' })
+        }
+      }
+    }
     const created = await controller.create({ workspaceId })
     const sessionId = String(created?.sessionId ?? '')
     if (!sessionId) throw Object.assign(new Error('DSH 没有返回新会话的 ID'), { code: 'bad_response' })
+    if (permissionPreset) {
+      try {
+        await permissions.setPreset({ sessionId, preset: permissionPreset })
+      } catch (error) {
+        throw Object.assign(new Error(`会话已创建，但审查模式设置失败：${error instanceof Error ? error.message : String(error)}`), { code: 'apply_failed' })
+      }
+    }
+    if (model) {
+      try {
+        await controller.selectModel({ sessionId, ...model })
+      } catch (error) {
+        throw Object.assign(new Error(`会话已创建，但模型设置失败：${error instanceof Error ? error.message : String(error)}`), { code: 'apply_failed' })
+      }
+    }
     return {
       sessionId,
       title: this.liveTitle(sessionId),
       ...(typeof created?.agentPreset === 'string' && created.agentPreset !== '' ? { agentPreset: created.agentPreset } : {}),
+      ...(permissionPreset ? { permissionPreset } : {}),
+      ...(model ? { model } : {}),
     }
   }
 

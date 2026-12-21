@@ -681,6 +681,27 @@ export class RelayBridge {
     this.scheduleReconnect()
   }
 
+  /**
+   * A request timeout means the socket stopped serving relay traffic even
+   * though it still looks open. Drop it so "connected" cannot outlive the
+   * failure, and let the normal reconnect loop build a fresh socket.
+   */
+  dropUnresponsiveConnection(ws) {
+    if (this.ws !== ws) return
+    this.ws = null
+    this.state = 'reconnecting'
+    this.lastError = '中继请求超时'
+    try { ws.close(4000, 'request timeout') } catch {}
+    for (const waiter of this.serverRequests.values()) {
+      clearTimeout(waiter.timer)
+      waiter.reject(Object.assign(new Error('中继连接已断开'), { code: 'offline' }))
+    }
+    this.serverRequests.clear()
+    this.uploads.clear()
+    this.clearAttachmentStreams()
+    this.scheduleReconnect()
+  }
+
   async handleMessage(ws, raw) {
     let message
     try { message = JSON.parse(typeof raw === 'string' ? raw : Buffer.from(raw).toString('utf8')) } catch { return }
@@ -744,7 +765,11 @@ export class RelayBridge {
     if (!ws || ws.readyState !== 1 || this.state !== 'connected') return Promise.reject(Object.assign(new Error('中继当前未连接'), { code: 'offline' }))
     const id = requestId()
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.serverRequests.delete(id); reject(Object.assign(new Error('中继请求超时'), { code: 'timeout' })) }, timeoutMs)
+      const timer = setTimeout(() => {
+        this.serverRequests.delete(id)
+        reject(Object.assign(new Error('中继请求超时'), { code: 'timeout' }))
+        this.dropUnresponsiveConnection(ws)
+      }, timeoutMs)
       timer.unref?.()
       this.serverRequests.set(id, { resolve, reject, timer })
       try { ws.send(JSON.stringify({ type: 'request', id, method, params })) } catch (error) { clearTimeout(timer); this.serverRequests.delete(id); reject(error) }

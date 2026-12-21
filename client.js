@@ -1075,6 +1075,7 @@ window.__ModuleLoader__.load({
       const helpTipRef = useRef(null)
       const helpOpen = helpPinned || helpHover
       const mounted = useRef(true)
+      const loadSeq = useRef(0)
 
       const closeHelp = useCallback(() => {
         setHelpHover(false)
@@ -1086,21 +1087,35 @@ window.__ModuleLoader__.load({
       }, [closeHelp])
 
       const load = useCallback(async () => {
+        const seq = ++loadSeq.current
+        let phase = 'status'
         try {
           const statusResult = await api('relay/status')
-          if (!mounted.current) return
+          if (!mounted.current || seq !== loadSeq.current) return
           const next = statusResult.status
           setStatus(next)
           if (next.connected) {
+            phase = 'link'
             const linkResult = await api(`relay/session-link?sessionId=${encodeURIComponent(sessionId)}`, { timeout: 20_000 })
-            if (!mounted.current) return
+            if (!mounted.current || seq !== loadSeq.current) return
             setLink(linkResult)
             setError('')
           } else if (next.state === 'unpaired' || next.state === 'unauthorized' || next.state === 'revoked') {
             setLink(undefined)
+            setError('')
           }
         } catch (caught) {
-          if (mounted.current) setError(caught.message)
+          if (!mounted.current || seq !== loadSeq.current) return
+          setError(caught.message)
+          if (phase === 'link') {
+            // The Host drops the relay socket when this request times out, so
+            // read its status now rather than leaving "connected" beside the
+            // error until the next poll.
+            try {
+              const statusResult = await api('relay/status')
+              if (mounted.current && seq === loadSeq.current) setStatus(statusResult.status)
+            } catch {}
+          }
         }
       }, [sessionId])
 
@@ -1193,6 +1208,7 @@ window.__ModuleLoader__.load({
 
       const state = status?.state ?? 'unpaired'
       const info = relayStatusInfo(status, t)
+      const relayError = state === 'connected' ? error : (status?.lastError || error)
       const configured = typeof status?.instanceId === 'string' && status.instanceId !== ''
       const adminUrl = `${String(status?.relayUrl || 'https://bark.ryohai.fun').replace(/\/+$/, '')}/`
       const refreshIcon = h('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
@@ -1235,10 +1251,7 @@ window.__ModuleLoader__.load({
               h('p', { className: 'bark-relay-panel-desc' }, t('relay.panelUnpaired')),
               h('a', { className: 'bark-btn small bark-btn-link', href: adminUrl, target: '_blank', rel: 'noopener noreferrer' }, t('relay.admin')))
             : null,
-          status?.lastError && state !== 'connected'
-            ? h('div', { className: 'bark-relay-error' }, status.lastError)
-            : null,
-          error ? h('div', { className: 'bark-relay-error', role: 'alert' }, error) : null,
+          relayError ? h('div', { className: 'bark-relay-error', role: 'alert' }, relayError) : null,
           notice ? h('div', { className: 'bark-relay-panel-desc', style: { color: 'var(--dsw-alias-state-success-primary)' } }, notice) : null,
           info.cls !== 'connected' && state !== 'unpaired'
             ? h('p', { className: 'bark-relay-panel-desc' }, state === 'reconnecting' || state === 'connecting' ? t('relay.reconnecting') + '…' : t('relay.panelOffline'))

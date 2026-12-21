@@ -192,6 +192,22 @@ if (dangerActionHoverCss === null
   problems.push('client: the relay link reset hover is not styled as a subtle red warning')
 }
 
+// Relay polling overlaps a 2.3s interval with a link request that may run for
+// 20s. Only the newest poll may commit its result, and a failed link fetch
+// must re-read the connection status so "connected" cannot sit beside the
+// request error until the next interval.
+const relayLoad = source.match(/const load = useCallback\(async \(\) => \{\n        const seq = \+\+loadSeq\.current[\s\S]*?\n      \}, \[sessionId\]\)/)
+if (relayLoad === null
+  || !relayLoad[0].includes('const seq = ++loadSeq.current')
+  || (relayLoad[0].match(/\bseq (?:===|!==) loadSeq\.current/g) ?? []).length < 4
+  || !relayLoad[0].includes("if (phase === 'link')")
+  || !relayLoad[0].includes("await api('relay/status')")) {
+  problems.push('client: relay panel polling can commit stale results or skip the post-timeout status refresh')
+}
+if (!source.includes("const relayError = state === 'connected' ? error : (status?.lastError || error)")) {
+  problems.push('client: the relay panel shows connection and request errors as if they were separate states')
+}
+
 if (problems.length > 0) {
   console.error(`client check failed:\n${problems.join('\n')}`)
   process.exitCode = 1

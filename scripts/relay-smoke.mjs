@@ -361,4 +361,40 @@ assert.equal(parsed.config.relaySlot, 'ABC123')
   pairRelay.dispose()
 }
 
+// A relay request timeout means the socket stopped serving traffic even while
+// it still looked open. The bridge must leave "connected", fail the other
+// pending requests, and schedule a reconnect instead of leaving the panel
+// showing a green dot beside a request error.
+{
+  let closed
+  const ws = {
+    readyState: 1,
+    send() {},
+    close(code, reason) { closed = { code, reason }; this.readyState = 3 },
+  }
+  const timeoutRuntime = new BarkRuntime(ctx, {
+    ...runtime.config, relayEnabled: true, relaySlot: 'ABC123', relayUrl: 'https://relay.example',
+  })
+  const timeoutRelay = new RelayBridge(ctx, timeoutRuntime)
+  timeoutRelay.configuredInstanceId = 'inst_timeout'
+  timeoutRelay.state = 'connected'
+  timeoutRelay.ws = ws
+  const keepAlive = setTimeout(() => {}, 5_000)
+  const first = timeoutRelay.requestServer('link.ensure', { sessionId: 's-timeout' }, 20)
+  const second = timeoutRelay.requestServer('session.attach', { sessionId: 's-timeout' }, 1_000)
+  await assert.rejects(first, error => error.code === 'timeout' && /中继请求超时/.test(error.message))
+  await assert.rejects(second, error => error.code === 'offline' && /中继连接已断开/.test(error.message))
+  clearTimeout(keepAlive)
+  assert.equal(timeoutRelay.ws, null)
+  assert.deepEqual(closed, { code: 4000, reason: 'request timeout' })
+  assert.equal(timeoutRelay.state, 'reconnecting')
+  assert.equal(timeoutRelay.lastError, '中继请求超时')
+  assert.equal(timeoutRelay.serverRequests.size, 0)
+  assert.ok(timeoutRelay.reconnectTimer, 'the timeout must schedule a reconnect')
+  const status = await timeoutRelay.status()
+  assert.equal(status.connected, false)
+  assert.equal(status.state, 'reconnecting')
+  timeoutRelay.dispose()
+}
+
 console.log('relay smoke ok')

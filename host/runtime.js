@@ -308,6 +308,22 @@ export class BarkRuntime {
     return service.delivery(String(sessionId), String(callId))
   }
 
+  /** Start or await annotations through the sibling plugin's host service. */
+  async reviewAnnotations(sessionId, callId, locale) {
+    const service = this.reviewService ?? this.ctx.get(REVIEW_SERVICE)
+    if (!isReviewService(service) || typeof service.annotations !== 'function') {
+      throw Object.assign(new Error('自动审查批注插件不可用'), { code: 'unavailable' })
+    }
+    this.reviewService = service
+    const view = await service.annotations(
+      String(sessionId),
+      String(callId),
+      typeof locale === 'string' && locale !== '' ? locale : undefined,
+    )
+    if (view === undefined) throw Object.assign(new Error('没有这条待审批'), { code: 'not_found' })
+    return view
+  }
+
   /** Replace the effective configuration without restarting the runtime. */
   applyConfig(config) {
     // The fallback device key belongs to the stored row, not to a page form.

@@ -353,6 +353,11 @@ const reviewService = {
     return input.note === 'too long' ? { ok: false, code: 'note-too-long', message: 'note exceeds 2000 characters' } : { ok: true }
   },
   delivery: () => 'delivered',
+  annotations: async (sessionId, callId, locale) => ({
+    status: 'ok',
+    annotations: [{ start: 0, end: 12, quote: 'rm -rf build/', title: '删除目录', note: '说明' }],
+    targetLanguage: locale ?? 'zh-CN',
+  }),
   subscribe: (listener) => {
     reviewListeners.add(listener)
     return () => { reviewListeners.delete(listener) }
@@ -388,6 +393,18 @@ assert.deepEqual(submittedFeedback.at(-1), {
 assert.deepEqual(
   await relay.handleServerRequest('session.review.delivery', { sessionId: 's-review', callId: 'call-review' }),
   { state: 'delivered' },
+)
+assert.deepEqual(
+  await relay.handleServerRequest('session.review.annotations', {
+    sessionId: 's-review', callId: 'call-review', locale: 'zh-CN',
+  }),
+  {
+    view: {
+      status: 'ok',
+      annotations: [{ start: 0, end: 12, quote: 'rm -rf build/', title: '删除目录', note: '说明' }],
+      targetLanguage: 'zh-CN',
+    },
+  },
 )
 await assert.rejects(
   () => relay.handleServerRequest('session.review.note', {

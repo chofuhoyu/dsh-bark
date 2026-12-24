@@ -1113,6 +1113,14 @@ export class RelayBridge {
         if (state === undefined) throw Object.assign(new Error('没有这条审批的转交记录'), { code: 'not_found' })
         return { state }
       }
+      case 'session.review.annotations': {
+        if (!sessionId) throw Object.assign(new Error('缺少会话 ID'), { code: 'bad_request' })
+        const callId = String(params.callId ?? '')
+        if (callId === '') throw Object.assign(new Error('缺少工具调用 ID'), { code: 'bad_request' })
+        return {
+          view: await this.runtime.reviewAnnotations(sessionId, callId, typeof params.locale === 'string' ? params.locale : undefined),
+        }
+      }
       case 'session.queue.steer':
         return await this.steerQueued(sessionId, String(params.itemId ?? ''))
       case 'session.message':

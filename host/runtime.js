@@ -14,6 +14,7 @@ import { hostname } from 'node:os'
 import { DEVICE_KEY_REF, truncate } from './config.js'
 import { renderNotification, sampleVars } from './messages.js'
 import { sendBark } from './bark.js'
+import { isReviewService, isReviewSnapshot, REVIEW_SERVICE, reviewKey } from './review.js'
 
 const HOST_NAME = hostname()
 
@@ -130,6 +131,9 @@ export class BarkRuntime {
     this.lastRateWarningAt = 0
     this.disposers = []
     this.relay = undefined
+    this.reviewService = undefined
+    this.reviewSnapshots = new Map()
+    this.reviewCardHash = ''
   }
 
   /** Subscribe to the events the notification is built from. */
@@ -139,6 +143,7 @@ export class BarkRuntime {
     this.disposers.push(this.ctx.on('agent/status', this.onStatus))
     this.disposers.push(this.ctx.on('agent/error', this.onError))
     this.disposers.push(this.ctx.on('agent/disposed', this.onDisposed))
+    this.subscribeReviewService()
     const enabled = Object.entries(this.config.triggers)
       .filter(([, on]) => on)
       .map(([kind]) => kind)
@@ -165,6 +170,142 @@ export class BarkRuntime {
     this.pending.clear()
     this.lastIdleTurn.clear()
     this.dedupe.clear()
+    this.reviewSnapshots.clear()
+    this.reviewService = undefined
+    this.reviewCardHash = ''
+  }
+
+  /** Follow the optional auto-review-feedback host service when it appears. */
+  subscribeReviewService() {
+    if (typeof this.ctx.inject !== 'function') return
+    this.ctx.inject([REVIEW_SERVICE], (scope) => {
+      const service = scope.get(REVIEW_SERVICE)
+      if (!isReviewService(service)) return
+      scope.effect(() => this.attachReviewService(service), 'bark: review feedback')
+    })
+  }
+
+  /**
+   * Subscribe to review snapshots. The returned disposer removes the listener
+   * and drops only the state that belonged to this service instance.
+   * @param {object} service - auto-review-feedback host service.
+   * @returns {() => void} listener disposer.
+   */
+  attachReviewService(service) {
+    if (!isReviewService(service)) return () => {}
+    this.reviewService = service
+    this.reviewSnapshots.clear()
+    const off = service.subscribe(event => this.onReviewEvent(event))
+    void this.publishReviewCard()
+    return () => {
+      try { off() } catch {}
+      if (this.reviewService === service) {
+        this.reviewService = undefined
+        this.reviewSnapshots.clear()
+        this.reviewCardHash = ''
+      }
+    }
+  }
+
+  /** Store snapshot updates and push them to an already exposed relay request. */
+  onReviewEvent(event) {
+    if (event?.type === 'updated' && isReviewSnapshot(event.snapshot)) {
+      const snapshot = event.snapshot
+      this.reviewSnapshots.set(reviewKey(snapshot.sessionId, snapshot.callId), snapshot)
+      while (this.reviewSnapshots.size > 256) {
+        const oldest = this.reviewSnapshots.keys().next()
+        if (oldest.done === true) break
+        this.reviewSnapshots.delete(oldest.value)
+      }
+      this.relay?.updateApprovalReview(snapshot.sessionId, snapshot.callId, snapshot)
+      return
+    }
+    if (event?.type === 'removed') {
+      this.reviewSnapshots.delete(reviewKey(String(event.sessionId), String(event.callId)))
+      this.relay?.updateApprovalReview(String(event.sessionId), String(event.callId), undefined)
+    }
+  }
+
+  /** Current snapshot for one pending approval, when the sibling plugin has it. */
+  reviewSnapshot(sessionId, callId) {
+    if (sessionId === undefined || callId === undefined || callId === '') return undefined
+    const cached = this.reviewSnapshots.get(reviewKey(sessionId, callId))
+    if (cached !== undefined) return cached
+    const service = this.reviewService ?? this.ctx.get(REVIEW_SERVICE)
+    if (!isReviewService(service)) return undefined
+    this.reviewService = service
+    const snapshot = service.describe(String(sessionId), String(callId))
+    if (isReviewSnapshot(snapshot)) {
+      this.reviewSnapshots.set(reviewKey(sessionId, callId), snapshot)
+      return snapshot
+    }
+    return undefined
+  }
+
+  /**
+   * Send the installed auto-review-feedback client bundle to the relay so the
+   * remote page executes the same card code as DSH.
+   */
+  async publishReviewCard() {
+    if (this.disposed) return
+    const service = this.reviewService ?? this.ctx.get(REVIEW_SERVICE)
+    if (!isReviewService(service) || typeof service.cardAsset !== 'function') return
+    this.reviewService = service
+    const relay = this.relay
+    if (relay === undefined) return
+    let asset
+    try {
+      asset = await service.cardAsset()
+    } catch (error) {
+      this.ctx.logger.warn(`bark: could not read the auto-review-feedback card bundle: ${errorMessage(error)}`)
+      return
+    }
+    if (asset === undefined || typeof asset.source !== 'string' || asset.source === '') return
+    const hash = typeof asset.hash === 'string' && asset.hash !== '' ? asset.hash : ''
+    if (hash !== '' && hash === this.reviewCardHash) return
+    try {
+      await relay.requestServer('review.card.put', { hash, source: asset.source }, 30_000)
+      this.reviewCardHash = hash
+    } catch (error) {
+      this.reviewCardHash = ''
+      this.ctx.logger.warn(`bark: could not publish the auto-review-feedback card bundle: ${errorMessage(error)}`)
+    }
+  }
+
+  /**
+   * Stage a note/forward decision through auto-review-feedback's own
+   * validation before the relay resolves the approval outcome.
+   * @param {string} sessionId - pending session.
+   * @param {string} callId - pending tool call.
+   * @param {{ note: string, forward: boolean, locale?: string }} input - submitted feedback.
+   */
+  async submitReviewFeedback(sessionId, callId, input) {
+    const service = this.reviewService ?? this.ctx.get(REVIEW_SERVICE)
+    if (!isReviewService(service) || typeof service.submit !== 'function') {
+      throw Object.assign(new Error('自动审查反馈插件不可用'), { code: 'unavailable' })
+    }
+    this.reviewService = service
+    const result = await service.submit({
+      sessionId: String(sessionId),
+      callId: String(callId),
+      note: typeof input?.note === 'string' ? input.note : '',
+      forward: input?.forward === true,
+      ...(typeof input?.locale === 'string' && input.locale !== '' ? { locale: input.locale } : {}),
+    })
+    if (result?.ok !== true) {
+      throw Object.assign(new Error(result?.message ?? '自动审查反馈未接受说明'), {
+        code: result?.code ?? 'review_feedback_failed',
+      })
+    }
+    return { ok: true }
+  }
+
+  /** Delivery state for one rejected tool call, when the plugin tracks it. */
+  reviewDelivery(sessionId, callId) {
+    const service = this.reviewService ?? this.ctx.get(REVIEW_SERVICE)
+    if (!isReviewService(service) || typeof service.delivery !== 'function') return undefined
+    this.reviewService = service
+    return service.delivery(String(sessionId), String(callId))
   }
 
   /** Replace the effective configuration without restarting the runtime. */
@@ -348,7 +489,7 @@ export class BarkRuntime {
     }
     let claim
     try {
-      claim = this.relay?.beginApproval(sessionId, request)
+      claim = this.relay?.beginApproval(sessionId, request, this.reviewSnapshot(sessionId, request.callId === undefined ? undefined : String(request.callId)))
     } catch (error) {
       this.ctx.logger.warn(`bark: could not expose approval to relay: ${errorMessage(error)}`)
     }

@@ -329,6 +329,79 @@ assert.equal(controllerCalls.filter(call => call.kind === 'create').length, crea
 await assert.rejects(() => relay.handleServerRequest('session.create', { workspaceId: 'ws-missing' }), /工作区不存在/)
 await assert.rejects(() => relay.handleServerRequest('session.create', {}), /缺少工作区 ID/)
 
+// Auto-review-feedback snapshots travel with pending approvals, update live,
+// and expose the staged note and delivery state without duplicating its logic.
+const reviewListeners = new Set()
+const submittedFeedback = []
+const reviewSnapshot = {
+  protocol: 1,
+  kind: 'review',
+  sessionId: 's-review',
+  callId: 'call-review',
+  toolName: 'bash',
+  reason: { raw: 'Auto review denied tool "bash": x', reviewer: 'x' },
+  command: 'rm -rf build/',
+  translation: { status: 'ok', text: '删除构建目录', targetLanguage: 'zh-CN' },
+  annotations: { status: 'skipped', targetLanguage: 'zh-CN' },
+  config: { protocol: 1, noteEnabled: true },
+}
+const reviewService = {
+  protocol: 1,
+  describe: (sessionId, callId) => (sessionId === 's-review' && callId === 'call-review' ? reviewSnapshot : undefined),
+  submit: async (input) => {
+    submittedFeedback.push(input)
+    return input.note === 'too long' ? { ok: false, code: 'note-too-long', message: 'note exceeds 2000 characters' } : { ok: true }
+  },
+  delivery: () => 'delivered',
+  subscribe: (listener) => {
+    reviewListeners.add(listener)
+    return () => { reviewListeners.delete(listener) }
+  },
+  cardAsset: async () => ({
+    source: 'window.__ModuleLoader__.load({ id: "dsh-auto-review-feedback", factory: () => ({}) })',
+    hash: 'a'.repeat(64),
+  }),
+}
+const detachReview = runtime.attachReviewService(reviewService)
+assert.equal(runtime.reviewSnapshot('s-review', 'call-review').translation.text, '删除构建目录')
+const firstReviewPending = relay.beginApproval('s-review', {
+  toolName: 'bash', callId: 'call-review', reason: 'Auto review denied tool "bash": x',
+}, runtime.reviewSnapshot('s-review', 'call-review'))
+assert.equal(relay.pendingFor('s-review')[0].review.translation.text, '删除构建目录')
+const finalSnapshot = {
+  ...reviewSnapshot,
+  translation: { status: 'ok', text: '最终译文', targetLanguage: 'zh-CN' },
+  annotations: { status: 'ok', annotations: [{ start: 0, end: 12, quote: 'rm -rf build/', title: '删除目录', note: '说明' }], targetLanguage: 'zh-CN' },
+}
+for (const listener of reviewListeners) listener({ type: 'updated', snapshot: finalSnapshot })
+assert.equal(relay.pendingFor('s-review')[0].review.translation.text, '最终译文')
+assert.equal(relay.pendingFor('s-review')[0].review.annotations.annotations[0].title, '删除目录')
+assert.deepEqual(
+  await relay.handleServerRequest('session.review.note', {
+    sessionId: 's-review', callId: 'call-review', note: '不要删 build/', forward: true, locale: 'zh-CN',
+  }),
+  { ok: true },
+)
+assert.deepEqual(submittedFeedback.at(-1), {
+  sessionId: 's-review', callId: 'call-review', note: '不要删 build/', forward: true, locale: 'zh-CN',
+})
+assert.deepEqual(
+  await relay.handleServerRequest('session.review.delivery', { sessionId: 's-review', callId: 'call-review' }),
+  { state: 'delivered' },
+)
+await assert.rejects(
+  () => relay.handleServerRequest('session.review.note', {
+    sessionId: 's-review', callId: 'call-review', note: 'too long', forward: false,
+  }),
+  /note exceeds/,
+)
+for (const listener of reviewListeners) listener({ type: 'removed', sessionId: 's-review', callId: 'call-review' })
+assert.equal(relay.pendingFor('s-review')[0].review, undefined)
+relay.submitAnswer('s-review', firstReviewPending.id, { outcome: 'allowed-once' })
+assert.equal(await firstReviewPending.promise, 'allowed-once')
+detachReview()
+assert.equal(reviewListeners.size, 0)
+
 const approval = relay.beginApproval('s1', { toolName: 'bash', callId: 'call-1', reason: 'run command' })
 assert.match(approval.id, /^approval:[0-9a-f-]{36}$/)
 assert.equal(relay.pendingFor('s1')[0].callId, 'call-1')

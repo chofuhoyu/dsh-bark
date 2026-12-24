@@ -844,6 +844,8 @@ export class RelayBridge {
       this.reconnectAttempt = 0
       if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined }
       this.emit()
+      this.runtime.reviewCardHash = ''
+      void this.runtime.publishReviewCard?.()
       return
     }
     if (message.type === 'notify') {
@@ -958,7 +960,7 @@ export class RelayBridge {
     if (session && session.started && !session.disposed) session.pushView()
   }
 
-  beginApproval(sessionId, request) {
+  beginApproval(sessionId, request, review) {
     const callId = request.callId === undefined ? '' : String(request.callId)
     const id = `approval:${randomUUID()}`
     const display = request.displayReason && typeof request.displayReason === 'object'
@@ -967,12 +969,33 @@ export class RelayBridge {
     const deferred = Promise.withResolvers()
     const entry = {
       kind: 'approval', id, sessionId, request, resolve: deferred.resolve,
-      public: { id, kind: 'approval', toolName: String(request.toolName ?? 'tool'), reason, ...(callId ? { callId } : {}), createdAt: Date.now() },
+      public: {
+        id, kind: 'approval', toolName: String(request.toolName ?? 'tool'), reason,
+        ...(callId ? { callId } : {}),
+        ...(review !== undefined ? { review } : {}),
+        createdAt: Date.now(),
+      },
     }
     this.attachPendingAbort(sessionId, entry)
     this.pendingOf(sessionId).set(id, entry)
     this.emitPending(sessionId)
     return { id, promise: deferred.promise }
+  }
+
+  /** Attach or clear the current review snapshot on an exposed approval. */
+  updateApprovalReview(sessionId, callId, review) {
+    const map = this.pending.get(sessionId)
+    if (!map) return
+    const target = String(callId ?? '')
+    if (target === '') return
+    let changed = false
+    for (const entry of map.values()) {
+      if (entry.kind !== 'approval' || String(entry.public.callId ?? '') !== target) continue
+      if (review === undefined) delete entry.public.review
+      else entry.public.review = review
+      changed = true
+    }
+    if (changed) this.emitPending(sessionId)
   }
 
   beginQuestion(sessionId, request) {
@@ -1072,6 +1095,24 @@ export class RelayBridge {
       }
       case 'session.answer':
         return this.submitAnswer(sessionId, String(params.pendingId ?? ''), params.payload ?? {})
+      case 'session.review.note': {
+        if (!sessionId) throw Object.assign(new Error('缺少会话 ID'), { code: 'bad_request' })
+        const callId = String(params.callId ?? '')
+        if (callId === '') throw Object.assign(new Error('缺少工具调用 ID'), { code: 'bad_request' })
+        return await this.runtime.submitReviewFeedback(sessionId, callId, {
+          note: typeof params.note === 'string' ? params.note : '',
+          forward: params.forward === true,
+          ...(typeof params.locale === 'string' ? { locale: params.locale } : {}),
+        })
+      }
+      case 'session.review.delivery': {
+        if (!sessionId) throw Object.assign(new Error('缺少会话 ID'), { code: 'bad_request' })
+        const callId = String(params.callId ?? '')
+        if (callId === '') throw Object.assign(new Error('缺少工具调用 ID'), { code: 'bad_request' })
+        const state = this.runtime.reviewDelivery(sessionId, callId)
+        if (state === undefined) throw Object.assign(new Error('没有这条审批的转交记录'), { code: 'not_found' })
+        return { state }
+      }
       case 'session.queue.steer':
         return await this.steerQueued(sessionId, String(params.itemId ?? ''))
       case 'session.message':

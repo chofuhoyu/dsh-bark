@@ -51,6 +51,14 @@ https://bark.ryohai.fun/relay/<会话令牌>
 
 本地开发时可以把 `github:chofuhoyu/dsh-bark` 换成仓库目录的绝对路径。
 
+### 自动审查反馈
+
+同时安装 `dsh-auto-review-feedback` 时，`dsh-bark` 不再自己解析审查文案或翻译：它读取对方的 `autoReviewFeedback` Host 服务，把每个待审批的结构化快照（原始与本地化文案、解析出的审查意见、待审命令、译文、批注结果与公共配置）随 `pending` 一起发给中继，并在连接就绪后上传对方安装的 `lib/client.js` 浏览器包。
+
+中继会话页面直接执行这份浏览器包，因此审批卡的译文/原文切换、命令检查器与批注、附言、转交勾选、快捷键提示和投递提示都来自 `dsh-auto-review-feedback` 的当前版本，随该插件更新，不需要在中继里重新实现。附言通过 `session.review.note` 交给对方的同一套校验；审批结果仍由 `session.answer` 提交；拒绝后的转交状态通过 `session.review.delivery` 查询。中继路由见其 `README` 与 `doc/protocol.md`。
+
+未安装对方插件、对方版本不支持该服务或浏览器包不可用时，中继继续显示自己的普通审批卡；Bark 推送与审批本身不受影响。浏览器包由已配对的 DSH 实例提供并在中继页面执行，因此只应配对可信的 DSH 实例；中继只为已登录且链接有效的页面提供该资源。
+
 ### 手机与电脑网页
 
 - 工作区指令、运行时上下文、技能目录、时间上下文等注入按 DSH 的 `user/message.source.kind` 归类为默认折叠的「上下文注入」弱提示，相邻多条会合并成一行，不再显示成用户气泡或整屏正文；兼容旧版视图里的 `<system-reminder>` 文本。

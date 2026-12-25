@@ -225,6 +225,78 @@ assert.equal(plain.reason, '允许这次编辑吗？')
   runtime.dispose()
 }
 
+// -- translated review push -------------------------------------------------
+
+{
+  requests.length = 0
+  const agent = makeAgent()
+  let staged = false
+  let translate
+  const translation = new Promise((resolve) => { translate = resolve })
+  const reviewService = {
+    protocol: 1,
+    describe: () => undefined,
+    submit: async () => ({ ok: true }),
+    delivery: () => undefined,
+    subscribe: () => () => {},
+    translation: async (_sessionId, _callId, locale) => {
+      assert.equal(staged, true)
+      assert.equal(locale, 'zh-CN')
+      return await translation
+    },
+  }
+  const { ctx, listeners } = makeContext(agent, { singleton: { autoReviewFeedback: reviewService } })
+  const runtime = new BarkRuntime(ctx, resolveConfig({}).config)
+  runtime.install()
+  await listeners.get('approval/request')({
+    agent,
+    toolName: 'bash',
+    callId: 'call-review',
+    reason: 'Auto review denied tool "bash": Deletes production rows',
+  }, async () => {
+    staged = true
+    return 'rejected'
+  })
+  await wait(20)
+  assert.equal(requests.length, 0)
+  translate({ status: 'ok', text: '删除生产数据', targetLanguage: 'zh-CN' })
+  await wait(20)
+  assert.equal(requests.length, 1)
+  assert.match(requests[0].body.body, /删除生产数据/)
+  assert.doesNotMatch(requests[0].body.body, /Deletes production rows/)
+  runtime.dispose()
+}
+
+// A review answered while its translation is still running must not push late.
+{
+  requests.length = 0
+  const agent = makeAgent()
+  let pending = true
+  const reviewService = {
+    protocol: 1,
+    describe: () => (pending ? {} : undefined),
+    submit: async () => ({ ok: true }),
+    delivery: () => undefined,
+    subscribe: () => () => {},
+    translation: async () => {
+      pending = false
+      return { status: 'ok', text: '删除生产数据', targetLanguage: 'zh-CN' }
+    },
+  }
+  const { ctx, listeners } = makeContext(agent, { singleton: { autoReviewFeedback: reviewService } })
+  const runtime = new BarkRuntime(ctx, resolveConfig({}).config)
+  runtime.install()
+  await listeners.get('approval/request')({
+    agent,
+    toolName: 'bash',
+    callId: 'call-answered',
+    reason: 'Auto review denied tool "bash": Deletes production rows',
+  }, async () => 'rejected')
+  await wait(20)
+  assert.equal(requests.length, 0)
+  runtime.dispose()
+}
+
 // -- failed run ------------------------------------------------------------
 
 {

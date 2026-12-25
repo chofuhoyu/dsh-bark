@@ -53,11 +53,11 @@ https://bark.ryohai.fun/relay/<会话令牌>
 
 ### 自动审查反馈
 
-同时安装 `dsh-auto-review-feedback` 时，`dsh-bark` 不再自己解析审查文案或翻译：它读取对方的 `autoReviewFeedback` Host 服务，把每个待审批的结构化快照（原始与本地化文案、解析出的审查意见、待审命令、译文、批注状态与公共配置）随 `pending` 一起发给中继。
+同时安装 `dsh-auto-review-feedback` 时，`dsh-bark` 不再自己解析审查文案或翻译：Bark 推送在发送审查通知前通过对方的 `autoReviewFeedback` Host 服务取当前待审批的译文，取不到时退回审查意见原文，不阻塞审批；中继侧的结构化快照（原始与本地化文案、解析出的审查意见、待审命令、译文、批注状态与公共配置）由同一服务提供，随 `pending` 一起发给中继。
 
 中继会话页面用自己的网页审批卡展示这些待审批，不执行 `dsh-auto-review-feedback` 的浏览器代码，也不接收实例上传的客户端包。批注可通过 `session.review.annotations` 按需发起，附言通过 `session.review.note` 交给对方的同一套校验，拒绝后的转交状态通过 `session.review.delivery` 查询；审批结果仍由 `session.answer` 提交。中继路由见其 `README` 与 `doc/protocol.md`。
 
-未安装对方插件或对方版本不支持该服务时，中继继续显示自己的普通审批卡；Bark 推送与审批本身不受影响。
+未安装对方插件、对方版本不支持该服务、翻译失败或没有快照时，Bark 推送退回审查意见原文，中继继续显示自己的普通审批卡；推送与审批本身不受影响。
 
 ### 手机与电脑网页
 

@@ -498,10 +498,12 @@ export class BarkRuntime {
       settled = true
       this.settlePending(sessionId, 'approvals')
     }
-    try {
-      this.announceApproval(request, sessionId)
-    } catch (error) {
-      this.ctx.logger.warn(`bark: approval notification failed: ${errorMessage(error)}`)
+    const announce = () => {
+      try {
+        this.announceApproval(request, sessionId)
+      } catch (error) {
+        this.ctx.logger.warn(`bark: approval notification failed: ${errorMessage(error)}`)
+      }
     }
     let claim
     try {
@@ -514,11 +516,15 @@ export class BarkRuntime {
     try {
       result = next()
     } catch (error) {
+      announce()
       finishAnswer?.()
       if (claim !== undefined) this.relay?.withdrawPending(sessionId, claim.id)
       settle()
       throw error
     }
+    // Announce after calling next() so a downstream auto-review-feedback
+    // handler has already staged the review before the push reads it.
+    announce()
     if (claim === undefined) {
       result.then(settle, settle)
       return result
@@ -640,12 +646,70 @@ export class BarkRuntime {
     if (!this.config.enabled || !this.config.triggers[classified.kind]) return
     if (!this.eligible(request.agent?.session)) return
     const callId = request.callId === undefined ? tool : String(request.callId)
-    this.dispatch(classified.kind, {
+    const vars = {
       ...this.sessionVars(request.agent?.session),
       tool,
       reason: classified.reason,
       mode: classified.mode ?? '',
-    }, `approval:${sessionId}:${callId}`)
+    }
+    const dedupeKey = `approval:${sessionId}:${callId}`
+    if (classified.kind === 'review' && request.callId !== undefined) {
+      void this.announceReviewApproval(vars, dedupeKey, sessionId, String(request.callId))
+      return
+    }
+    this.dispatch(classified.kind, vars, dedupeKey)
+  }
+
+  /**
+   * Push one review with the translation auto-review-feedback owns. Falling
+   * back to the reviewer's original text keeps the notification independent
+   * of the sibling plugin's availability and translation result.
+   * @param {Record<string, unknown>} vars - notification variables.
+   * @param {string} dedupeKey - approval occurrence identity.
+   * @param {string} sessionId - pending session.
+   * @param {string} callId - pending tool call.
+   */
+  async announceReviewApproval(vars, dedupeKey, sessionId, callId) {
+    try {
+      const review = await this.reviewReason(sessionId, callId)
+      if (review.skip) return
+      await this.dispatch('review', review.reason === undefined ? vars : { ...vars, reason: review.reason }, dedupeKey)
+    } catch (error) {
+      this.ctx.logger.warn(`bark: approval notification failed: ${errorMessage(error)}`)
+    }
+  }
+
+  /**
+   * Ask auto-review-feedback for the reviewer reason in the push language.
+   * @param {string} sessionId - pending session.
+   * @param {string} callId - pending tool call.
+   * @returns {{ reason: string | undefined, skip: boolean }} translated reason and whether the review was already answered.
+   */
+  async reviewReason(sessionId, callId) {
+    const service = this.reviewService ?? this.ctx.get(REVIEW_SERVICE)
+    if (!isReviewService(service)) return { reason: undefined, skip: false }
+    this.reviewService = service
+    const id = String(sessionId)
+    const call = String(callId)
+    const pending = service.describe(id, call) !== undefined
+    if (typeof service.translation === 'function') {
+      const target = this.config.messageLocale === 'en' ? 'en' : 'zh-CN'
+      try {
+        const view = await service.translation(id, call, target)
+        if (pending && service.describe(id, call) === undefined) return { reason: undefined, skip: true }
+        if (view?.status === 'ok' && typeof view.text === 'string' && view.text.trim() !== '') {
+          return { reason: truncate(view.text, 600), skip: false }
+        }
+      } catch (error) {
+        this.ctx.logger.warn(`bark: review translation failed: ${errorMessage(error)}`)
+      }
+      return { reason: undefined, skip: false }
+    }
+    const translation = this.reviewSnapshot(sessionId, callId)?.translation
+    if (translation?.status === 'ok' && typeof translation.text === 'string' && translation.text.trim() !== '') {
+      return { reason: truncate(translation.text, 600), skip: false }
+    }
+    return { reason: undefined, skip: false }
   }
 
   /**

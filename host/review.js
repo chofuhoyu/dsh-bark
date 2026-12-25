@@ -1,8 +1,8 @@
 /**
  * Optional bridge to dsh-auto-review-feedback's host service. The service is
  * read lazily so dsh-bark keeps working when the other plugin is absent or
- * older; every value is passed through unchanged for the relay to render with
- * that plugin's own browser bundle.
+ * older; every value is passed through unchanged so the relay can render its own
+ * web review card from the snapshot.
  */
 
 /** Cordis service name registered by dsh-auto-review-feedback. */

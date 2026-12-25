@@ -844,8 +844,6 @@ export class RelayBridge {
       this.reconnectAttempt = 0
       if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined }
       this.emit()
-      this.runtime.reviewCardHash = ''
-      void this.runtime.publishReviewCard?.()
       return
     }
     if (message.type === 'notify') {

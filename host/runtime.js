@@ -133,7 +133,6 @@ export class BarkRuntime {
     this.relay = undefined
     this.reviewService = undefined
     this.reviewSnapshots = new Map()
-    this.reviewCardHash = ''
   }
 
   /** Subscribe to the events the notification is built from. */
@@ -172,7 +171,6 @@ export class BarkRuntime {
     this.dedupe.clear()
     this.reviewSnapshots.clear()
     this.reviewService = undefined
-    this.reviewCardHash = ''
   }
 
   /** Follow the optional auto-review-feedback host service when it appears. */
@@ -196,13 +194,11 @@ export class BarkRuntime {
     this.reviewService = service
     this.reviewSnapshots.clear()
     const off = service.subscribe(event => this.onReviewEvent(event))
-    void this.publishReviewCard()
     return () => {
       try { off() } catch {}
       if (this.reviewService === service) {
         this.reviewService = undefined
         this.reviewSnapshots.clear()
-        this.reviewCardHash = ''
       }
     }
   }
@@ -240,36 +236,6 @@ export class BarkRuntime {
       return snapshot
     }
     return undefined
-  }
-
-  /**
-   * Send the installed auto-review-feedback client bundle to the relay so the
-   * remote page executes the same card code as DSH.
-   */
-  async publishReviewCard() {
-    if (this.disposed) return
-    const service = this.reviewService ?? this.ctx.get(REVIEW_SERVICE)
-    if (!isReviewService(service) || typeof service.cardAsset !== 'function') return
-    this.reviewService = service
-    const relay = this.relay
-    if (relay === undefined) return
-    let asset
-    try {
-      asset = await service.cardAsset()
-    } catch (error) {
-      this.ctx.logger.warn(`bark: could not read the auto-review-feedback card bundle: ${errorMessage(error)}`)
-      return
-    }
-    if (asset === undefined || typeof asset.source !== 'string' || asset.source === '') return
-    const hash = typeof asset.hash === 'string' && asset.hash !== '' ? asset.hash : ''
-    if (hash !== '' && hash === this.reviewCardHash) return
-    try {
-      await relay.requestServer('review.card.put', { hash, source: asset.source }, 30_000)
-      this.reviewCardHash = hash
-    } catch (error) {
-      this.reviewCardHash = ''
-      this.ctx.logger.warn(`bark: could not publish the auto-review-feedback card bundle: ${errorMessage(error)}`)
-    }
   }
 
   /**

@@ -53,11 +53,11 @@ https://bark.ryohai.fun/relay/<会话令牌>
 
 ### 自动审查反馈
 
-同时安装 `dsh-auto-review-feedback` 时，`dsh-bark` 不再自己解析审查文案或翻译：它读取对方的 `autoReviewFeedback` Host 服务，把每个待审批的结构化快照（原始与本地化文案、解析出的审查意见、待审命令、译文、批注状态与公共配置）随 `pending` 一起发给中继，并在连接就绪后上传对方安装的 `lib/client.js` 浏览器包。
+同时安装 `dsh-auto-review-feedback` 时，`dsh-bark` 不再自己解析审查文案或翻译：它读取对方的 `autoReviewFeedback` Host 服务，把每个待审批的结构化快照（原始与本地化文案、解析出的审查意见、待审命令、译文、批注状态与公共配置）随 `pending` 一起发给中继。
 
-中继会话页面直接执行这份浏览器包，因此审批卡的译文/原文切换、命令检查器与批注、附言、转交勾选、快捷键提示和投递提示都来自 `dsh-auto-review-feedback` 的当前版本，随该插件更新，不需要在中继里重新实现。批注不在审批出现时预计算：中继打开全屏检查时通过 `session.review.annotations` 让对方按需发起并返回批注。附言通过 `session.review.note` 交给对方的同一套校验；审批结果仍由 `session.answer` 提交；拒绝后的转交状态通过 `session.review.delivery` 查询。中继路由见其 `README` 与 `doc/protocol.md`。
+中继会话页面用自己的网页审批卡展示这些待审批，不执行 `dsh-auto-review-feedback` 的浏览器代码，也不接收实例上传的客户端包。批注可通过 `session.review.annotations` 按需发起，附言通过 `session.review.note` 交给对方的同一套校验，拒绝后的转交状态通过 `session.review.delivery` 查询；审批结果仍由 `session.answer` 提交。中继路由见其 `README` 与 `doc/protocol.md`。
 
-未安装对方插件、对方版本不支持该服务或浏览器包不可用时，中继继续显示自己的普通审批卡；Bark 推送与审批本身不受影响。浏览器包由已配对的 DSH 实例提供并在中继页面执行，因此只应配对可信的 DSH 实例；中继只为已登录且链接有效的页面提供该资源。
+未安装对方插件或对方版本不支持该服务时，中继继续显示自己的普通审批卡；Bark 推送与审批本身不受影响。
 
 ### 手机与电脑网页
 

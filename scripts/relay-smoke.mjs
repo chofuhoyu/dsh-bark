@@ -362,10 +362,6 @@ const reviewService = {
     reviewListeners.add(listener)
     return () => { reviewListeners.delete(listener) }
   },
-  cardAsset: async () => ({
-    source: 'window.__ModuleLoader__.load({ id: "dsh-auto-review-feedback", factory: () => ({}) })',
-    hash: 'a'.repeat(64),
-  }),
 }
 const detachReview = runtime.attachReviewService(reviewService)
 assert.equal(runtime.reviewSnapshot('s-review', 'call-review').translation.text, '删除构建目录')
